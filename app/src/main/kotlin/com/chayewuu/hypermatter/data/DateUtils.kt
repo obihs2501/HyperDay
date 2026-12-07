@@ -5,9 +5,38 @@ import java.time.temporal.ChronoUnit
 
 /** Presentation only; does not change the event's target or recurrence. */
 enum class CountdownUnit {
-    DAYS, WEEKS, MONTHS;
+    DAYS, WEEKS, MONTHS,
+}
 
-    fun next(): CountdownUnit = entries[(ordinal + 1) % entries.size]
+/** A display span uses the same calendar-month calculation for availability and formatting. */
+internal class CountdownSpan(target: LocalDate, now: LocalDate) {
+    private val start = minOf(now, target)
+    private val end = maxOf(now, target)
+    val days: Long = ChronoUnit.DAYS.between(start, end)
+    private val months = ChronoUnit.MONTHS.between(start, end)
+    val availableUnits: List<CountdownUnit> = when {
+        months > 0 -> CountdownUnit.entries
+        days >= 7 -> WeekUnits
+        else -> DayUnits
+    }
+
+    fun resolve(unit: CountdownUnit): CountdownUnit =
+        if (unit in availableUnits) unit else CountdownUnit.DAYS
+
+    fun nextUnit(unit: CountdownUnit): CountdownUnit? =
+        if (availableUnits.size == 1) null
+        else availableUnits[(availableUnits.indexOf(resolve(unit)) + 1) % availableUnits.size]
+
+    fun format(unit: CountdownUnit): String = when (resolve(unit)) {
+        CountdownUnit.DAYS -> days.toString()
+        CountdownUnit.WEEKS -> "${days / 7}周${days % 7}天"
+        CountdownUnit.MONTHS -> "${months}个月${ChronoUnit.DAYS.between(start.plusMonths(months), end)}天"
+    }
+
+    private companion object {
+        val DayUnits = listOf(CountdownUnit.DAYS)
+        val WeekUnits = listOf(CountdownUnit.DAYS, CountdownUnit.WEEKS)
+    }
 }
 
 /**
@@ -311,7 +340,7 @@ object DateUtils {
         return kotlin.math.abs(dayDifference(event))
     }
 
-    /** Three display units for the same effective target (months are calendar months). */
+    /** Format the next occurrence (or the one-off target) in an available unit. */
     fun countdownValue(
         event: CountdownEvent,
         unit: CountdownUnit,
@@ -321,21 +350,9 @@ object DateUtils {
         return formatCountSpan(target, unit, now)
     }
 
-    /** Format any count target without changing recurrence or the original anchor. */
-    fun formatCountSpan(target: LocalDate, unit: CountdownUnit, now: LocalDate = today()): String {
-        val start = minOf(now, target)
-        val end = maxOf(now, target)
-        val days = ChronoUnit.DAYS.between(start, end)
-        return when (unit) {
-            CountdownUnit.DAYS -> days.toString()
-            CountdownUnit.WEEKS -> "${days / 7}周${days % 7}天"
-            CountdownUnit.MONTHS -> {
-                val months = ChronoUnit.MONTHS.between(start, end)
-                val remainder = ChronoUnit.DAYS.between(start.plusMonths(months), end)
-                "${months}个月${remainder}天"
-            }
-        }
-    }
+    /** Format any count target, falling back to days when the requested unit is unavailable. */
+    fun formatCountSpan(target: LocalDate, unit: CountdownUnit, now: LocalDate = today()): String =
+        CountdownSpan(target, now).format(unit)
 
     /** Anniversaries count from their actual start by default, but not before it begins. */
     fun usesElapsedAnniversary(event: CountdownEvent, now: LocalDate = today()): Boolean =

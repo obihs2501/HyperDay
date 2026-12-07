@@ -18,11 +18,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import java.time.LocalDate
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -42,15 +40,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chayewuu.hypermatter.R
 import com.chayewuu.hypermatter.data.CategoryStore
 import com.chayewuu.hypermatter.data.CountdownEvent
+import com.chayewuu.hypermatter.data.CountdownSpan
 import com.chayewuu.hypermatter.data.CountdownUnit
 import com.chayewuu.hypermatter.data.DateUtils
 import com.chayewuu.hypermatter.ui.glass.GlassFab
@@ -58,6 +61,7 @@ import com.chayewuu.hypermatter.ui.glass.LiquidGlassCard
 import com.chayewuu.hypermatter.ui.theme.LocalCategoryStore
 import com.chayewuu.hypermatter.ui.theme.LocalEventViewModel
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -69,11 +73,14 @@ import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
+import java.time.LocalDate
 
 @Composable
-fun HomePage(
+internal fun HomePage(
     contentPadding: PaddingValues,
     scrollBehavior: ScrollBehavior,
+    feed: HomeFeed?,
+    isCurrentPage: Boolean,
     onOpenEvent: (String) -> Unit = {},
     onAddClick: () -> Unit = {},
     showFab: Boolean = true,
@@ -82,29 +89,17 @@ fun HomePage(
     onSelectedCategoryChange: (String?) -> Unit = {},
 ) {
     val viewModel = LocalEventViewModel.current
-    val events by viewModel.events.collectAsState()
     val view = LocalView.current
     val categoryStore = LocalCategoryStore.current
     val categories by categoryStore.categories.collectAsState()
 
-    // null = 全部 (no category filter). State is hoisted to MainTabs.
-    val upcoming = remember(events, selectedCategory) {
-        // Recurring events always target their next occurrence and never
-        // fall into the "past" bucket; sorting uses the effective date.
-        events
-            .filter { !DateUtils.isPastEvent(it) }
-            .filter { selectedCategory == null || it.category == selectedCategory }
-            .sortedBy { DateUtils.effectiveEpochDay(it) }
-    }
-    val past = remember(events, selectedCategory) {
-        events
-            .filter { DateUtils.isPastEvent(it) }
-            .filter { selectedCategory == null || it.category == selectedCategory }
-            .sortedByDescending { it.epochDay }
-    }
-
-    /** Category display name for a card pill (null = uncategorized). */
-    fun categoryName(id: String?): String? = categoryStore.byId(id)?.name
+    // The shell owns the sorted snapshot so page disposal never repeats date work.
+    val filtered = remember(feed, selectedCategory) { feed?.forCategory(selectedCategory) }
+    val upcoming = filtered?.upcoming.orEmpty()
+    val past = filtered?.past.orEmpty()
+    val hasEvents = feed != null && (feed.upcoming.isNotEmpty() || feed.past.isNotEmpty())
+    val categoryNames = remember(categories) { categories.associate { it.id to it.name } }
+    val countTextMeasurer = rememberTextMeasurer(cacheSize = 32)
 
     // Pending deletion: set by the card's long-press menu, consumed by the
     // confirmation dialog below.
@@ -149,7 +144,7 @@ fun HomePage(
         ) {
             // Category filter chips (全部 + every category), HyperOS pill
             // style; only shown once events exist.
-            if (events.isNotEmpty()) {
+            if (hasEvents) {
                 item {
                     Row(
                         modifier = Modifier
@@ -180,8 +175,15 @@ fun HomePage(
                 }
             }
 
+            if (feed == null && isCurrentPage) {
+                item(key = "loading") {
+                    Box(Modifier.fillMaxWidth().padding(top = 32.dp), contentAlignment = Alignment.Center) {
+                        InfiniteProgressIndicator(color = MiuixTheme.colorScheme.primary)
+                    }
+                }
+            }
             item(key = "emptyState") {
-                AnimatedVisibility(visible = upcoming.isEmpty() && past.isEmpty()) {
+                AnimatedVisibility(visible = feed != null && upcoming.isEmpty() && past.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -223,7 +225,8 @@ fun HomePage(
                 items(upcoming, key = { it.id }) { event ->
                     EventCard(
                         event = event,
-                        categoryName = categoryName(event.category),
+                        countTextMeasurer = countTextMeasurer,
+                        categoryName = categoryNames[event.category],
                         onEdit = { requestEdit(event) },
                         onDelete = { requestDelete(event) },
                         onOpen = {
@@ -243,7 +246,8 @@ fun HomePage(
                 items(past, key = { it.id }) { event ->
                     EventCard(
                         event = event,
-                        categoryName = categoryName(event.category),
+                        countTextMeasurer = countTextMeasurer,
+                        categoryName = categoryNames[event.category],
                         onEdit = { requestEdit(event) },
                         onDelete = { requestDelete(event) },
                         onOpen = {
@@ -371,13 +375,20 @@ private fun EventCard(
     onDelete: () -> Unit,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
+    countTextMeasurer: TextMeasurer,
     categoryName: String? = null,
 ) {
-    val canShowElapsed = DateUtils.usesElapsedAnniversary(event)
+    val today = DateUtils.today()
+    val canShowElapsed = DateUtils.usesElapsedAnniversary(event, today)
     var showNextAnniversary by rememberSaveable(event.id) { mutableStateOf(false) }
     val elapsedBasis = canShowElapsed && !showNextAnniversary
-    val effectiveDay = DateUtils.presentationEpochDay(event, elapsedBasis)
-    val dayNum = kotlin.math.abs(effectiveDay - DateUtils.todayEpochDay())
+    val nextDay = remember(event, today) { DateUtils.presentationEpochDay(event, elapsed = false, now = today) }
+    val effectiveDay = if (elapsedBasis) event.epochDay else nextDay
+    val nextSpan = remember(nextDay, today) { CountdownSpan(LocalDate.ofEpochDay(nextDay), today) }
+    val elapsedSpan = if (canShowElapsed) remember(event.epochDay, today) {
+        CountdownSpan(LocalDate.ofEpochDay(event.epochDay), today)
+    } else null
+    val span = if (elapsedBasis) requireNotNull(elapsedSpan) else nextSpan
     val isPast = elapsedBasis || DateUtils.isPastEvent(event)
     // Switching the right-hand count must not replace the anniversary's
     // original date on the left or shift its descriptive content.
@@ -392,15 +403,57 @@ private fun EventCard(
 
     val view = LocalView.current
     var showMenu by remember { mutableStateOf(false) }
-    // Same target, three presentations: days -> weeks/days -> months/days.
-    var countdownUnit by remember(event.id) { mutableStateOf(CountdownUnit.DAYS) }
+    var preferredUnit by remember(event.id) { mutableStateOf(CountdownUnit.DAYS) }
+    val countdownUnit = span.resolve(preferredUnit)
+    val canChangeUnit = span.availableUnits.size > 1
     val dayColor = if (isPast && !elapsedBasis)
         MiuixTheme.colorScheme.onSurface
     else
         MiuixTheme.colorScheme.primary
-    val direction = stringResource(
-        if (isPast) R.string.countdown_days_before else R.string.countdown_days_after,
+    val countLabels = CountLabels(
+        today = stringResource(R.string.countdown_today),
+        elapsed = stringResource(R.string.count_basis_already),
+        next = stringResource(R.string.count_basis_next),
+        days = stringResource(R.string.count_basis_days),
+        daysDirection = stringResource(if (DateUtils.isPastEvent(event)) R.string.countdown_days_before else R.string.countdown_days_after),
+        direction = stringResource(if (DateUtils.isPastEvent(event)) R.string.countdown_before else R.string.countdown_after),
     )
+    val numberStyle = MiuixTheme.textStyles.title2.copy(fontWeight = FontWeight.Bold)
+    val labelStyle = MiuixTheme.textStyles.footnote1
+    val density = LocalDensity.current
+    val countSize = remember(nextSpan, elapsedSpan, countLabels, countTextMeasurer, density, numberStyle, labelStyle) {
+        with(density) {
+            val gap = 4.dp.roundToPx()
+            val insets = 12.dp.roundToPx() + 2 * gap // start clearance and touch-target padding
+            var width = 0
+            var above = 0
+            var below = 0
+            fun measure(value: CountdownSpan, prefix: String, elapsed: Boolean) {
+                for (unit in value.availableUnits) {
+                    val number = countTextMeasurer.measure(
+                        countLabels.number(value, unit, elapsed),
+                        style = numberStyle.copy(fontSize = countFontSize(value, unit)),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    var rowWidth = number.size.width
+                    above = maxOf(above, number.firstBaseline.toInt())
+                    below = maxOf(below, number.size.height - number.firstBaseline.toInt())
+                    for (label in listOf(prefix, countLabels.suffix(value, unit, elapsed))) {
+                        if (label.isEmpty()) continue
+                        val layout = countTextMeasurer.measure(label, style = labelStyle, maxLines = 1, softWrap = false)
+                        rowWidth += layout.size.width + gap
+                        above = maxOf(above, layout.firstBaseline.toInt())
+                        below = maxOf(below, layout.size.height - layout.firstBaseline.toInt())
+                    }
+                    width = maxOf(width, rowWidth)
+                }
+            }
+            measure(nextSpan, if (canShowElapsed) countLabels.next else "", elapsed = false)
+            if (elapsedSpan != null) measure(elapsedSpan, countLabels.elapsed, elapsed = true)
+            (width + insets).toDp().coerceAtMost(168.dp) to (above + below).toDp()
+        }
+    }
 
     Box(modifier = modifier) {
         LiquidGlassCard(
@@ -465,83 +518,64 @@ private fun EventCard(
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.Center,
                     modifier = Modifier
-                        // Content-sized: the old 96dp floor (plus a reserved
-                        // 52dp number slot) inflated every card and left the
-                        // short left column floating in empty space.
-                        .widthIn(max = 168.dp)
+                        // Only this single-line block is fixed for the event. Keeping
+                        // its width also prevents the title from wrapping on unit changes.
+                        .width(countSize.first)
                         .padding(start = 12.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .combinedClickable(
-                            enabled = canShowElapsed || dayNum != 0L,
+                            enabled = canShowElapsed || canChangeUnit,
                             onClickLabel = if (canShowElapsed) stringResource(
                                 if (elapsedBasis) R.string.count_basis_show_next else R.string.count_basis_show_elapsed,
-                            ) else null,
+                            ) else stringResource(R.string.count_basis_change_unit),
                             onClick = {
                                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                                 if (canShowElapsed) showNextAnniversary = !showNextAnniversary
-                                else countdownUnit = countdownUnit.next()
+                                else span.nextUnit(preferredUnit)?.let { preferredUnit = it }
                             },
-                            onLongClickLabel = if (canShowElapsed) stringResource(R.string.count_basis_change_unit) else null,
-                            onLongClick = if (canShowElapsed) ({
+                            onLongClickLabel = if (canShowElapsed && canChangeUnit) stringResource(R.string.count_basis_change_unit) else null,
+                            onLongClick = if (canShowElapsed && canChangeUnit) ({
                                 view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                                countdownUnit = countdownUnit.next()
+                                span.nextUnit(preferredUnit)?.let { preferredUnit = it }
                             }) else null,
                         )
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .height(countSize.second),
                 ) {
-                    // Label, number and unit share one baseline inside a single
-                    // line: the right block only needs the height of the big
-                    // number, so the card no longer stretches past the left
-                    // column and leave an empty gap beneath it.
                     Row(verticalAlignment = Alignment.Bottom) {
                         if (canShowElapsed) {
                             Text(
-                                text = stringResource(if (elapsedBasis) R.string.count_basis_already else R.string.count_basis_next),
+                                text = if (elapsedBasis) countLabels.elapsed else countLabels.next,
                                 color = dayColor,
-                                style = MiuixTheme.textStyles.footnote1,
+                                style = labelStyle,
                                 maxLines = 1,
-                                modifier = Modifier
-                                    .alignByBaseline()
-                                    .padding(end = 4.dp),
+                                softWrap = false,
+                                modifier = Modifier.alignByBaseline().padding(end = 4.dp),
                             )
                         }
                         Text(
-                            text = when {
-                                dayNum == 0L && !elapsedBasis -> stringResource(R.string.countdown_today)
-                                else -> DateUtils.formatCountSpan(LocalDate.ofEpochDay(effectiveDay), countdownUnit)
-                            },
+                            text = countLabels.number(span, countdownUnit, elapsedBasis),
                             color = dayColor,
-                            style = MiuixTheme.textStyles.title2,
+                            style = numberStyle,
                             autoSize = TextAutoSize.StepBased(
                                 minFontSize = 14.sp,
-                                maxFontSize = if (countdownUnit == CountdownUnit.DAYS && dayNum != 0L) 36.sp
-                                    else 34.sp,
+                                maxFontSize = countFontSize(span, countdownUnit),
                             ),
                             maxLines = 1,
                             softWrap = false,
-                            fontWeight = FontWeight.Bold,
+                            overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.End,
-                            modifier = Modifier
-                                .alignByBaseline()
-                                .weight(1f, fill = false),
+                            modifier = Modifier.alignByBaseline().weight(1f, fill = false),
                         )
-                        val suffix = when {
-                            dayNum == 0L && !elapsedBasis -> ""
-                            elapsedBasis -> if (countdownUnit == CountdownUnit.DAYS) {
-                                stringResource(R.string.count_basis_days)
-                            } else ""
-                            countdownUnit != CountdownUnit.DAYS -> stringResource(
-                                if (isPast) R.string.countdown_before else R.string.countdown_after,
-                            )
-                            else -> direction
-                        }
+                        val suffix = countLabels.suffix(span, countdownUnit, elapsedBasis)
                         if (suffix.isNotEmpty()) {
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 text = suffix,
                                 color = dayColor,
-                                style = MiuixTheme.textStyles.footnote1,
+                                style = labelStyle,
                                 maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.alignByBaseline(),
                             )
                         }
@@ -577,6 +611,28 @@ private fun EventCard(
         }
     }
 }
+
+private data class CountLabels(
+    val today: String,
+    val elapsed: String,
+    val next: String,
+    val days: String,
+    val daysDirection: String,
+    val direction: String,
+) {
+    fun number(span: CountdownSpan, unit: CountdownUnit, elapsed: Boolean): String =
+        if (!elapsed && span.days == 0L) today else span.format(unit)
+
+    fun suffix(span: CountdownSpan, unit: CountdownUnit, elapsed: Boolean): String = when {
+        !elapsed && span.days == 0L -> ""
+        elapsed -> if (unit == CountdownUnit.DAYS) days else ""
+        unit == CountdownUnit.DAYS -> daysDirection
+        else -> direction
+    }
+}
+
+private fun countFontSize(span: CountdownSpan, unit: CountdownUnit) =
+    if (unit == CountdownUnit.DAYS && span.days != 0L) 36.sp else 34.sp
 
 /** HyperOS-style filter pill for the category row. */
 @Composable

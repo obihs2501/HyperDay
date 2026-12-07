@@ -9,10 +9,32 @@ class CountdownPresentationTest {
     private val now = LocalDate.of(2026, 12, 7)
     private fun event(date: LocalDate) = CountdownEvent("test", "test", date.toEpochDay())
 
-    @Test fun unitsCycleWithoutSkipping() {
-        assertEquals(CountdownUnit.WEEKS, CountdownUnit.DAYS.next())
-        assertEquals(CountdownUnit.MONTHS, CountdownUnit.WEEKS.next())
-        assertEquals(CountdownUnit.DAYS, CountdownUnit.MONTHS.next())
+    @Test fun unitsCycleOnlyThroughAvailableOptions() {
+        val fullMonth = CountdownSpan(now.plusMonths(1), now)
+        assertEquals(CountdownUnit.WEEKS, fullMonth.nextUnit(CountdownUnit.DAYS))
+        assertEquals(CountdownUnit.MONTHS, fullMonth.nextUnit(CountdownUnit.WEEKS))
+        assertEquals(CountdownUnit.DAYS, fullMonth.nextUnit(CountdownUnit.MONTHS))
+
+        val shortMonth = CountdownSpan(now.plusDays(25), now)
+        assertEquals(listOf(CountdownUnit.DAYS, CountdownUnit.WEEKS), shortMonth.availableUnits)
+        assertEquals("3周4天", shortMonth.format(CountdownUnit.WEEKS))
+        assertEquals("25", shortMonth.format(CountdownUnit.MONTHS))
+        assertEquals(CountdownUnit.WEEKS, shortMonth.nextUnit(CountdownUnit.DAYS))
+        assertEquals(CountdownUnit.DAYS, shortMonth.nextUnit(CountdownUnit.WEEKS))
+        assertEquals(CountdownUnit.WEEKS, shortMonth.nextUnit(CountdownUnit.MONTHS))
+    }
+
+    @Test fun weekBoundaryIsIdenticalInBothDirections() {
+        for (sign in listOf(-1L, 1L)) {
+            val sixDays = CountdownSpan(now.plusDays(6 * sign), now)
+            assertEquals(listOf(CountdownUnit.DAYS), sixDays.availableUnits)
+            assertNull(sixDays.nextUnit(CountdownUnit.DAYS))
+            assertEquals("6", sixDays.format(CountdownUnit.WEEKS))
+
+            val sevenDays = CountdownSpan(now.plusDays(7 * sign), now)
+            assertEquals(CountdownUnit.WEEKS, sevenDays.nextUnit(CountdownUnit.DAYS))
+            assertEquals("1周0天", sevenDays.format(CountdownUnit.WEEKS))
+        }
     }
 
     @Test fun sameTargetHasDaysWeeksAndCalendarMonths() {
@@ -25,8 +47,9 @@ class CountdownPresentationTest {
     @Test fun todayDoesNotCreateNegativeParts() {
         val event = event(now)
         assertEquals("0", DateUtils.countdownValue(event, CountdownUnit.DAYS, now))
-        assertEquals("0周0天", DateUtils.countdownValue(event, CountdownUnit.WEEKS, now))
-        assertEquals("0个月0天", DateUtils.countdownValue(event, CountdownUnit.MONTHS, now))
+        assertEquals("0", DateUtils.countdownValue(event, CountdownUnit.WEEKS, now))
+        assertEquals("0", DateUtils.countdownValue(event, CountdownUnit.MONTHS, now))
+        assertNull(CountdownSpan(now, now).nextUnit(CountdownUnit.DAYS))
     }
 
     @Test fun pastSpanUsesPositiveMagnitude() {
@@ -36,8 +59,15 @@ class CountdownPresentationTest {
 
     @Test fun monthsAreNotApproximatedAsThirtyDays() {
         val start = LocalDate.of(2025, 1, 31)
-        val event = event(LocalDate.of(2025, 3, 1))
-        assertEquals("1个月1天", DateUtils.countdownValue(event, CountdownUnit.MONTHS, start))
+        val beforeBoundary = CountdownSpan(LocalDate.of(2025, 2, 28), start)
+        assertEquals(listOf(CountdownUnit.DAYS, CountdownUnit.WEEKS), beforeBoundary.availableUnits)
+        val afterBoundary = CountdownSpan(LocalDate.of(2025, 3, 1), start)
+        assertEquals(CountdownUnit.entries, afterBoundary.availableUnits)
+        assertEquals("1个月1天", afterBoundary.format(CountdownUnit.MONTHS))
+        val february = LocalDate.of(2025, 2, 1)
+        val fullShortMonth = CountdownSpan(february.plusMonths(1), february)
+        assertEquals(28L, fullShortMonth.days)
+        assertEquals("1个月0天", fullShortMonth.format(CountdownUnit.MONTHS))
     }
 
     @Test fun monthTotalsDoNotTurnIntoYears() {
@@ -76,7 +106,7 @@ class CountdownPresentationTest {
         assertEquals(future.epochDay, DateUtils.presentationEpochDay(future, false, now))
     }
 
-    @Test fun anniversaryCanToggleBasisWithoutChangingTheChosenUnit() {
+    @Test fun anniversaryAppliesUnitAvailabilityToEachBasis() {
         val anniversary = event(LocalDate.of(2020, 12, 21)).copy(
             category = CategoryStore.ID_ANNIVERSARY,
         )
@@ -84,8 +114,13 @@ class CountdownPresentationTest {
         val nextDay = DateUtils.presentationEpochDay(anniversary, false, now)
         assertEquals(anniversary.epochDay, elapsedDay)
         assertEquals(LocalDate.of(2026, 12, 21).toEpochDay(), nextDay)
-        assertEquals("71个月16天", DateUtils.formatCountSpan(LocalDate.ofEpochDay(elapsedDay), CountdownUnit.MONTHS, now))
-        assertEquals("0个月14天", DateUtils.formatCountSpan(LocalDate.ofEpochDay(nextDay), CountdownUnit.MONTHS, now))
+        val elapsed = CountdownSpan(LocalDate.ofEpochDay(elapsedDay), now)
+        val next = CountdownSpan(LocalDate.ofEpochDay(nextDay), now)
+        assertEquals(CountdownUnit.MONTHS, elapsed.resolve(CountdownUnit.MONTHS))
+        assertEquals("71个月16天", elapsed.format(CountdownUnit.MONTHS))
+        assertEquals(CountdownUnit.DAYS, next.resolve(CountdownUnit.MONTHS))
+        assertEquals("14", next.format(CountdownUnit.MONTHS))
+        assertEquals(CountdownUnit.WEEKS, next.nextUnit(CountdownUnit.MONTHS))
         assertEquals(elapsedDay, DateUtils.presentationEpochDay(anniversary, true, now))
     }
 

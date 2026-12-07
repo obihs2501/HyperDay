@@ -12,13 +12,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.chayewuu.hypermatter.data.CalendarSyncManager
@@ -95,23 +96,25 @@ import kotlinx.serialization.Serializable
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
-import top.yukonga.miuix.kmp.basic.NavigationItem
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import com.chayewuu.hypermatter.ui.AppIcons
-import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
-import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
+import com.chayewuu.hypermatter.ui.rememberHomeFeed
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.material.GlassShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.background
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
+import top.yukonga.miuix.kmp.utils.springAnimateToPage
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
 import top.yukonga.miuix.kmp.nav.core.NavKey
@@ -461,30 +464,27 @@ private fun MainTabs(
         navigationJob?.cancel()
         selectedIndex = index
         isNavigating = true
-        navigationJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        navigationJob = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                // Explicit user choice: animate all three peer destinations.
-                // The shared intent lock still protects rapid clicks and drags.
-                pagerState.animateScrollToPage(
-                    index,
-                    animationSpec = androidx.compose.animation.core.tween(
-                        durationMillis = 300,
-                        easing = androidx.compose.animation.core.EaseInOut,
-                    ),
-                )
+                // Match the official Miuix example: retain slide motion for
+                // peer destinations without focus scrolling interrupting it.
+                pagerState.springAnimateToPage(index)
             } finally {
                 if (navigationToken == token) {
                     isNavigating = false
                     selectedIndex = pagerState.currentPage
+                    navigationJob = null
                 }
             }
         }
+        navigationJob?.start()
     }
     val isPagerDragged by pagerState.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(isPagerDragged) {
         if (isPagerDragged) {
             ++navigationToken
             navigationJob?.cancel()
+            navigationJob = null
             isNavigating = false
             selectedIndex = pagerState.currentPage
         }
@@ -533,34 +533,25 @@ private fun MainTabs(
     val floatingBottomBar by settingsStore.floatingBottomBar.collectAsState()
     val glassBottomBar by settingsStore.glassBottomBar.collectAsState()
 
-    val navItems = listOf(
-        NavigationItem("首页", AppIcons.Home),
-        NavigationItem("小工具", AppIcons.GridView),
-        NavigationItem("设置", AppIcons.Settings),
-    )
+    val homeLabel = stringResource(R.string.navigation_home)
+    val toolsLabel = stringResource(R.string.navigation_tools)
+    val settingsLabel = stringResource(R.string.navigation_settings)
+    val navItems = remember(homeLabel, toolsLabel, settingsLabel) {
+        listOf(
+            GlassNavigationItem(icon = AppIcons.Home, label = homeLabel),
+            GlassNavigationItem(icon = AppIcons.GridView, label = toolsLabel),
+            GlassNavigationItem(icon = AppIcons.Settings, label = settingsLabel),
+        )
+    }
+    val titles = remember(toolsLabel, settingsLabel) { listOf("HyperDay", toolsLabel, settingsLabel) }
+    val homeFeed = rememberHomeFeed(viewModel.events, pagerState)
+    val flingBehavior = PagerDefaults.flingBehavior(pagerState, snapAnimationSpec = PagerNavigationSpringSpec)
 
-    val titles = listOf("HyperDay", "小工具", "设置")
-
-    // Page canvas: `surface` (light gray / dark black). This shell backdrop
-    // feeds only the fixed navigation; each moving page records its own bar.
-    val backdrop = rememberBlurBackdrop()
-    // Legacy card glass still samples a separate flat canvas. Native Miuix
-    // navigation samples the ordinary Miuix backdrop, outside its recording.
+    val appearance = updateTransition(floatingBottomBar to glassBottomBar, label = "navigationAppearance")
+    // Keep the scene available for an outgoing glass bar until its fade ends.
+    val needsBackdrop = glassBottomBar || appearance.currentState.second || appearance.isRunning
+    val backdrop = if (needsBackdrop) rememberBlurBackdrop() else null
     val glassCanvasBackdrop = rememberGlassBackdrop()
-    val glassNavItems = remember(navItems) {
-        navItems.map { GlassNavigationItem(icon = it.icon, label = it.label) }
-    }
-
-    val navBarContent: @Composable RowScope.() -> Unit = {
-        navItems.forEachIndexed { index, item ->
-            NavigationBarItem(
-                selected = selectedIndex == index,
-                onClick = { selectPage(index) },
-                icon = item.icon,
-                label = item.label,
-            )
-        }
-    }
 
     Scaffold(
         containerColor = MiuixTheme.colorScheme.surface,
@@ -570,34 +561,37 @@ private fun MainTabs(
         bottomBar = {
             // Layout and material are independent. Native upstream components
             // supply their own selection, press and glass animations.
-            AnimatedContent(
-                targetState = floatingBottomBar to glassBottomBar,
+            appearance.AnimatedContent(
                 transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "navigationAppearance",
             ) { (floating, glass) ->
-                when {
-                    floating && glass -> GlassNavigationBar(
-                        items = glassNavItems,
-                        selectedIndex = selectedIndex,
-                        onSelect = ::selectPage,
-                        backdrop = backdrop,
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                    )
-                    floating -> FloatingNavigationBar {
-                        navItems.forEachIndexed { index, item ->
-                            FloatingNavigationBarItem(
-                                selected = selectedIndex == index,
-                                onClick = { selectPage(index) },
-                                icon = item.icon,
-                                label = item.label,
-                            )
-                        }
+                val isActiveBar = floating == floatingBottomBar && glass == glassBottomBar
+                val select: (Int) -> Unit = { if (isActiveBar) selectPage(it) }
+                val navBarContent: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+                    navItems.forEachIndexed { index, item ->
+                        NavigationBarItem(
+                            selected = selectedIndex == index,
+                            onClick = { select(index) },
+                            icon = item.icon,
+                            label = requireNotNull(item.label),
+                            enabled = isActiveBar,
+                        )
                     }
+                }
+                when {
+                    floating -> GlassNavigationBar(
+                        items = navItems,
+                        selectedIndex = selectedIndex,
+                        onSelect = select,
+                        backdrop = if (glass) backdrop else null,
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        stroke = if (glass && backdrop != null) GlassNavigationBarDefaults.stroke() else null,
+                        material = if (glass && backdrop != null) GlassNavigationBarDefaults.material() else null,
+                    )
                     glass -> Box(
                         Modifier.glassPanel(
                             backdrop = backdrop,
                             shape = GlassShape(CornerSize(0.dp), CornerSize(0.dp), CornerSize(0.dp), CornerSize(0.dp)),
-                            material = top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults.material(),
+                            material = GlassNavigationBarDefaults.material(),
                             shadow = null,
                             stroke = null,
                             fallback = Modifier.background(MiuixTheme.colorScheme.surface),
@@ -614,20 +608,20 @@ private fun MainTabs(
             }
         },
     ) { paddingValues ->
-        // Record the pager content into the backdrops so the blurred top bar
-        // and the glass nav bar can sample whatever scrolls beneath them.
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
-        ) {
+        Box(Modifier.fillMaxSize()) {
             // Flat-canvas recorder for the glass cards/FAB: a sibling with no
             // glass inside, keeping the render tree acyclic.
             GlassCanvasRecorder(glassCanvasBackdrop)
             CompositionLocalProvider(LocalGlassBackdrop provides glassCanvasBackdrop) {
                 HorizontalPager(
                     state = pagerState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().then(
+                        if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier,
+                    ),
+                    // Keep Home measured at the far end, so Settings -> Home
+                    // never first measures the event list halfway through a slide.
+                    beyondViewportPageCount = if (pagerState.settledPage == 2) 2 else 1,
+                    flingBehavior = flingBehavior,
                     overscrollEffect = null,
                     verticalAlignment = androidx.compose.ui.Alignment.Top,
                 ) { page ->
@@ -659,6 +653,8 @@ private fun MainTabs(
                                 0 -> HomePage(
                                     contentPadding = contentPadding,
                                     scrollBehavior = homeScrollBehavior,
+                                    feed = homeFeed.value,
+                                    isCurrentPage = pagerState.currentPage == 0,
                                     onOpenEvent = onOpenEvent,
                                     onAddClick = { openAddSheet(homeSelectedCategory) },
                                     // FAB stays consistent across all four navigation combinations.

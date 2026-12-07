@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.chayewuu.hypermatter.R
 import com.chayewuu.hypermatter.data.CountdownEvent
+import com.chayewuu.hypermatter.data.CountdownSpan
 import com.chayewuu.hypermatter.data.CountdownUnit
 import com.chayewuu.hypermatter.data.DateUtils
 import com.chayewuu.hypermatter.ui.glass.liquidGlass
@@ -272,14 +273,18 @@ fun EventDetailPage(
     var showFontResetDialog by remember { mutableStateOf(false) }
     // Other events tap to convert units; anniversaries tap elapsed/next
     // and long-press to convert units, without adding visible controls.
-    var countdownUnit by remember(event.id) { mutableStateOf(CountdownUnit.DAYS) }
+    var preferredUnit by remember(event.id) { mutableStateOf(CountdownUnit.DAYS) }
 
-    val canShowElapsed = DateUtils.usesElapsedAnniversary(event)
+    val today = DateUtils.today()
+    val canShowElapsed = DateUtils.usesElapsedAnniversary(event, today)
     var showNextAnniversary by rememberSaveable(event.id) { mutableStateOf(false) }
     val elapsedBasis = canShowElapsed && !showNextAnniversary
-    val countDay = DateUtils.presentationEpochDay(event, elapsedBasis)
+    val countDay = DateUtils.presentationEpochDay(event, elapsedBasis, today)
     val isPast = elapsedBasis || DateUtils.isPastEvent(event)
-    val dayNum = kotlin.math.abs(countDay - DateUtils.todayEpochDay())
+    val span = CountdownSpan(java.time.LocalDate.ofEpochDay(countDay), today)
+    val countdownUnit = span.resolve(preferredUnit)
+    val canChangeUnit = span.availableUnits.size > 1
+    val dayNum = span.days
     val targetDate = DateUtils.formatTargetDate(event, countDay)
 
     val glassSupported = isRuntimeShaderSupported()
@@ -783,16 +788,18 @@ fun EventDetailPage(
                                 .heightIn(min = 160.dp * LocalDensity.current.fontScale)
                                 .clip(RoundedCornerShape(12.dp))
                                 .combinedClickable(
-                                    enabled = canShowElapsed || dayNum != 0L,
+                                    enabled = canShowElapsed || canChangeUnit,
                                     onClickLabel = if (canShowElapsed) stringResource(
                                         if (elapsedBasis) R.string.count_basis_show_next else R.string.count_basis_show_elapsed,
-                                    ) else null,
+                                    ) else stringResource(R.string.count_basis_change_unit),
                                     onClick = {
                                         if (canShowElapsed) showNextAnniversary = !showNextAnniversary
-                                        else countdownUnit = countdownUnit.next()
+                                        else span.nextUnit(preferredUnit)?.let { preferredUnit = it }
                                     },
-                                    onLongClickLabel = if (canShowElapsed) stringResource(R.string.count_basis_change_unit) else null,
-                                    onLongClick = if (canShowElapsed) ({ countdownUnit = countdownUnit.next() }) else null,
+                                    onLongClickLabel = if (canShowElapsed && canChangeUnit) stringResource(R.string.count_basis_change_unit) else null,
+                                    onLongClick = if (canShowElapsed && canChangeUnit) ({
+                                        span.nextUnit(preferredUnit)?.let { preferredUnit = it }
+                                    }) else null,
                                 ),
                         ) {
                             FancyText(
@@ -820,7 +827,7 @@ fun EventDetailPage(
                                 )
                             } else if (countdownUnit != CountdownUnit.DAYS) {
                                 FancyText(
-                                    text = DateUtils.formatCountSpan(java.time.LocalDate.ofEpochDay(countDay), countdownUnit),
+                                    text = span.format(countdownUnit),
                                     autoColor = accent,
                                     settings = effFontSettings,
                                     style = MiuixTheme.textStyles.title2,
