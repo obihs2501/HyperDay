@@ -1102,10 +1102,14 @@ fun AddEventBottomSheet(
                     val summaryWeekday = "星期" +
                         DateUtils.weekdayName(solar.dayOfWeek.value).removePrefix("周")
                     val summary = "$summaryDate $summaryWeekday"
+                    // Cover the whole supported solar span instead of an
+                    // arbitrary 50/120-year window. Birthday and anniversary
+                    // dates describe something that already happened, so their
+                    // upper bound stays at today.
                     val baseSolarRange = if (isBirthdayCategory || isAnniversaryCategory) {
-                        (today.year - 120)..today.year
+                        LunarCalendar.LUNAR_YEAR_MIN..today.year
                     } else {
-                        (today.year - 50)..(today.year + 50)
+                        LunarCalendar.LUNAR_YEAR_MIN..LunarCalendar.LUNAR_YEAR_MAX
                     }
                     // Keep the current date's year in range even when a lunar
                     // selection converts to a solar year outside the default
