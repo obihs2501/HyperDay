@@ -25,6 +25,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
@@ -109,8 +110,6 @@ import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import com.chayewuu.hypermatter.ui.AppIcons
 import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
-import top.yukonga.miuix.kmp.basic.LocalNavigationBarDisplayMode
-import top.yukonga.miuix.kmp.basic.NavigationBarDisplayMode
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.glassPanel
@@ -590,10 +589,10 @@ private fun MainTabs(
         targetState = floatingBottomBar to glassBottomBar,
         label = "navigationAppearance",
     )
-    // An interrupted crossfade can still have earlier content on screen.
-    // Retain its backdrop until the appearance transition settles.
-    val needsBackdrop = navigationAppearance.currentState.second ||
-        navigationAppearance.targetState.second || navigationAppearance.isRunning
+    // A glass bar can outlive the transition's current/target states when a
+    // crossfade is interrupted. Keep recording while such a bar is composed.
+    var composedGlassBars by remember { mutableIntStateOf(0) }
+    val needsBackdrop = glassBottomBar || composedGlassBars != 0
     val backdrop = if (needsBackdrop) rememberBlurBackdrop() else null
     // Legacy card glass still samples a separate flat canvas. Native Miuix
     // navigation samples the ordinary Miuix backdrop, outside its recording.
@@ -624,6 +623,12 @@ private fun MainTabs(
             navigationAppearance.AnimatedContent(
                 transitionSpec = { fadeIn() togetherWith fadeOut() },
             ) { (floating, glass) ->
+                if (glass) {
+                    DisposableEffect(Unit) {
+                        composedGlassBars++
+                        onDispose { composedGlassBars-- }
+                    }
+                }
                 when {
                     floating && glass -> GlassNavigationBar(
                         items = glassNavItems,
@@ -637,11 +642,7 @@ private fun MainTabs(
                             // The upstream floating item uses its label only for
                             // accessibility. Reuse the labeled item so the material
                             // switch changes the surface, not the visible captions.
-                            CompositionLocalProvider(
-                                LocalNavigationBarDisplayMode provides NavigationBarDisplayMode.IconAndText,
-                            ) {
-                                Row(Modifier.fillMaxWidth(), content = navBarContent)
-                            }
+                            Row(Modifier.fillMaxWidth(), content = navBarContent)
                         }
                     }
                     glass -> Box(
@@ -675,9 +676,9 @@ private fun MainTabs(
                     modifier = Modifier.fillMaxSize().then(
                         if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier,
                     ),
-                    // There are only three roots. Keeping the far end laid out
-                    // avoids first measuring Home midway through Settings -> Home.
-                    beyondViewportPageCount = 2,
+                    // Keep Home ready while Settings is idle and throughout
+                    // the return swipe/animation. Elsewhere retain only neighbors.
+                    beyondViewportPageCount = if (pagerState.settledPage == 2) 2 else 1,
                     overscrollEffect = null,
                     verticalAlignment = androidx.compose.ui.Alignment.Top,
                 ) { page ->
