@@ -62,6 +62,8 @@ fun SettingsPage(
     val colorMode by settingsStore.colorMode.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val lastSync by remember(context) { CalendarSyncManager.observeLastSyncInfo(context) }
+        .collectAsState(initial = null)
 
     var showClearDialog by remember { mutableStateOf(false) }
     // Parsed import waiting for the user's confirmation (null = idle).
@@ -187,24 +189,18 @@ fun SettingsPage(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp),
             ) {
-                // Last sync info is static while this page is composed;
-                // CalendarSyncPage re-reads it after every sync.
-                val lastSync = remember {
-                    CalendarSyncManager.getLastSyncInfo(context)
+                val syncSummary = remember(lastSync) {
+                    lastSync?.let { (timestamp, count) ->
+                        val time = LocalDateTime.ofInstant(
+                            Instant.ofEpochMilli(timestamp),
+                            ZoneId.systemDefault(),
+                        )
+                        "上次同步 ${time.format(DateTimeFormatter.ofPattern("M月d日 HH:mm"))} · $count 个事件"
+                    } ?: "自由选择要同步的倒数日，写入本地日历"
                 }
                 ArrowPreference(
                     title = "同步到系统日历",
-                    summary = when {
-                        lastSync != null -> {
-                            val time = LocalDateTime.ofInstant(
-                                Instant.ofEpochMilli(lastSync.first),
-                                ZoneId.systemDefault(),
-                            )
-                            "上次同步 ${time.format(DateTimeFormatter.ofPattern("M月d日 HH:mm"))} · " +
-                                "${lastSync.second} 个事件"
-                        }
-                        else -> "自由选择要同步的倒数日，写入本地日历"
-                    },
+                    summary = syncSummary,
                     onClick = onOpenCalendarSync,
                 )
                 ArrowPreference(

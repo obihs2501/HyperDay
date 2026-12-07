@@ -4,10 +4,16 @@ import android.Manifest
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.CalendarContract
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.TimeZone
@@ -227,13 +233,14 @@ object CalendarSyncManager {
         calendarId: Long,
         event: CountdownEvent,
     ) {
-        val start = allDayMillis(startDateOf(event))
+        val date = startDateOf(event)
+        val start = allDayMillis(date)
         val values = ContentValues().apply {
             put(CalendarContract.Events.CALENDAR_ID, calendarId)
             put(CalendarContract.Events.TITLE, event.title)
             put(CalendarContract.Events.DESCRIPTION, "由 HyperDay 同步")
             put(CalendarContract.Events.DTSTART, start)
-            put(CalendarContract.Events.DTEND, allDayMillis(startDateOf(event).plusDays(1)))
+            put(CalendarContract.Events.DTEND, allDayMillis(date.plusDays(1)))
             put(CalendarContract.Events.ALL_DAY, 1)
             put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
             // Countdown entries shouldn't block the user's availability.
@@ -292,6 +299,18 @@ object CalendarSyncManager {
         if (time <= 0L) return null
         return time to prefs.getInt(KEY_LAST_COUNT, 0)
     }
+
+    internal fun observeLastSyncInfo(context: Context) = callbackFlow<Pair<Long, Int>?> {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == KEY_LAST_TIME || key == KEY_LAST_COUNT) {
+                trySend(getLastSyncInfo(context))
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        trySend(getLastSyncInfo(context))
+        awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }.conflate().flowOn(Dispatchers.IO)
 
     // ------------------------------------------------------------------
     // Free event selection (二级页勾选集)

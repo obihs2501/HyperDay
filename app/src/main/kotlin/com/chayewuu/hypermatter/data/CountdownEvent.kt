@@ -105,3 +105,23 @@ data class CountdownEvent(
     val shadowBlur: Float? = null,
     val shadowAlpha: Float? = null,
 )
+
+/** Event data shared by widgets, reminders and calendar sync, without detail-page styling. */
+internal fun CountdownEvent.withoutDetailStyle(): CountdownEvent = CountdownEvent(
+    id = id,
+    title = title,
+    epochDay = epochDay,
+    note = note,
+    isPast = isPast,
+    category = category,
+    birthEpochDay = birthEpochDay,
+    sourceRef = sourceRef,
+    repeatType = repeatType,
+    lunarMonth = lunarMonth,
+    lunarDay = lunarDay,
+    repeatWeekday = repeatWeekday,
+    repeatMonthDay = repeatMonthDay,
+    repeatYearMonth = repeatYearMonth,
+    timeHour = timeHour,
+    timeMinute = timeMinute,
+)

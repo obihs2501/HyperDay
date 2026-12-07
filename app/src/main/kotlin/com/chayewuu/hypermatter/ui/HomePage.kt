@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import java.time.LocalDate
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -69,11 +68,13 @@ import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
+import java.time.LocalDate
 
 @Composable
 fun HomePage(
     contentPadding: PaddingValues,
     scrollBehavior: ScrollBehavior,
+    today: LocalDate,
     onOpenEvent: (String) -> Unit = {},
     onAddClick: () -> Unit = {},
     showFab: Boolean = true,
@@ -87,24 +88,24 @@ fun HomePage(
     val categoryStore = LocalCategoryStore.current
     val categories by categoryStore.categories.collectAsState()
 
-    // null = 全部 (no category filter). State is hoisted to MainTabs.
-    val upcoming = remember(events, selectedCategory) {
-        // Recurring events always target their next occurrence and never
-        // fall into the "past" bucket; sorting uses the effective date.
-        events
-            .filter { !DateUtils.isPastEvent(it) }
-            .filter { selectedCategory == null || it.category == selectedCategory }
-            .sortedBy { DateUtils.effectiveEpochDay(it) }
+    // Compute recurrence keys once per event, instead of once per sort
+    // comparison. Category changes can filter the already sorted snapshot.
+    val (allUpcoming, allPast) = remember(events, today) {
+        val (active, expired) = events.partition { !DateUtils.isPastEvent(it, today) }
+        active.map { it to DateUtils.effectiveDate(it, today).toEpochDay() }
+            .sortedBy { it.second }
+            .map { it.first } to expired.sortedByDescending { it.epochDay }
     }
-    val past = remember(events, selectedCategory) {
-        events
-            .filter { DateUtils.isPastEvent(it) }
-            .filter { selectedCategory == null || it.category == selectedCategory }
-            .sortedByDescending { it.epochDay }
+    val upcoming = remember(allUpcoming, selectedCategory) {
+        if (selectedCategory == null) allUpcoming else allUpcoming.filter { it.category == selectedCategory }
     }
-
-    /** Category display name for a card pill (null = uncategorized). */
-    fun categoryName(id: String?): String? = categoryStore.byId(id)?.name
+    val past = remember(allPast, selectedCategory) {
+        if (selectedCategory == null) allPast else allPast.filter { it.category == selectedCategory }
+    }
+    val hasElapsedAnniversary = remember(upcoming, today) {
+        upcoming.any { DateUtils.usesElapsedAnniversary(it, today) }
+    }
+    val categoryNames = remember(categories) { categories.associate { it.id to it.name } }
 
     // Pending deletion: set by the card's long-press menu, consumed by the
     // confirmation dialog below.
@@ -215,7 +216,7 @@ fun HomePage(
             if (upcoming.isNotEmpty()) {
                 item(key = "upcomingTitle") {
                     SmallTitle(
-                        text = if (upcoming.any { DateUtils.usesElapsedAnniversary(it) })
+                        text = if (hasElapsedAnniversary)
                             stringResource(R.string.count_basis_active_events) else "即将到来",
                         modifier = Modifier.animateItem(),
                     )
@@ -223,7 +224,8 @@ fun HomePage(
                 items(upcoming, key = { it.id }) { event ->
                     EventCard(
                         event = event,
-                        categoryName = categoryName(event.category),
+                        categoryName = categoryNames[event.category],
+                        today = today,
                         onEdit = { requestEdit(event) },
                         onDelete = { requestDelete(event) },
                         onOpen = {
@@ -243,7 +245,8 @@ fun HomePage(
                 items(past, key = { it.id }) { event ->
                     EventCard(
                         event = event,
-                        categoryName = categoryName(event.category),
+                        categoryName = categoryNames[event.category],
+                        today = today,
                         onEdit = { requestEdit(event) },
                         onDelete = { requestDelete(event) },
                         onOpen = {
@@ -372,28 +375,35 @@ private fun EventCard(
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
     categoryName: String? = null,
+    today: LocalDate,
 ) {
-    val canShowElapsed = DateUtils.usesElapsedAnniversary(event)
+    val canShowElapsed = DateUtils.usesElapsedAnniversary(event, today)
     var showNextAnniversary by rememberSaveable(event.id) { mutableStateOf(false) }
     val elapsedBasis = canShowElapsed && !showNextAnniversary
-    val effectiveDay = DateUtils.presentationEpochDay(event, elapsedBasis)
-    val dayNum = kotlin.math.abs(effectiveDay - DateUtils.todayEpochDay())
-    val isPast = elapsedBasis || DateUtils.isPastEvent(event)
-    // Switching the right-hand count must not replace the anniversary's
-    // original date on the left or shift its descriptive content.
-    val displayedDate = if (event.category == CategoryStore.ID_ANNIVERSARY) event.epochDay else effectiveDay
-    val targetDate = DateUtils.formatTargetDate(event, displayedDate)
-    // Selected-calendar date only; the lunar reading already carries its calendar.
-    val dateLine = if (DateUtils.isLunarCalendar(event)) {
-        targetDate
-    } else {
-        "$targetDate ${DateUtils.weekdayLabel(displayedDate)}"
+    val nextDay = remember(event, today) { DateUtils.presentationEpochDay(event, elapsed = false, now = today) }
+    val effectiveDay = if (elapsedBasis) event.epochDay else nextDay
+    val dayNum = kotlin.math.abs(effectiveDay - today.toEpochDay())
+    val isPast = elapsedBasis || DateUtils.isPastEvent(event, today)
+    // The date on the left remains the anniversary's original date.
+    val displayedDate = if (event.category == CategoryStore.ID_ANNIVERSARY) event.epochDay else nextDay
+    val lunar = DateUtils.isLunarCalendar(event)
+    val dateLine = remember(displayedDate, lunar) {
+        val targetDate = DateUtils.formatTargetDate(displayedDate, lunar)
+        if (lunar) targetDate else "$targetDate ${DateUtils.weekdayLabel(displayedDate)}"
     }
+    val birthdayInfo = remember(event, today) { DateUtils.birthdayLine(event, today) }
 
     val view = LocalView.current
     var showMenu by remember { mutableStateOf(false) }
     // Same target, three presentations: days -> weeks/days -> months/days.
     var countdownUnit by remember(event.id) { mutableStateOf(CountdownUnit.DAYS) }
+    val countText = when {
+        dayNum == 0L && !elapsedBasis -> stringResource(R.string.countdown_today)
+        countdownUnit == CountdownUnit.DAYS -> dayNum.toString()
+        else -> remember(effectiveDay, countdownUnit, today) {
+            DateUtils.formatCountSpan(LocalDate.ofEpochDay(effectiveDay), countdownUnit, today)
+        }
+    }
     val dayColor = if (isPast && !elapsedBasis)
         MiuixTheme.colorScheme.onSurface
     else
@@ -441,7 +451,7 @@ private fun EventCard(
                         style = MiuixTheme.textStyles.body2,
                     )
                     // 生日: 周岁 + 生肖 (hidden when no birth date is stored).
-                    DateUtils.birthdayLine(event)?.let { birthdayInfo ->
+                    birthdayInfo?.let {
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = birthdayInfo,
@@ -506,10 +516,7 @@ private fun EventCard(
                             )
                         }
                         Text(
-                            text = when {
-                                dayNum == 0L && !elapsedBasis -> stringResource(R.string.countdown_today)
-                                else -> DateUtils.formatCountSpan(LocalDate.ofEpochDay(effectiveDay), countdownUnit)
-                            },
+                            text = countText,
                             color = dayColor,
                             style = MiuixTheme.textStyles.title2,
                             autoSize = TextAutoSize.StepBased(

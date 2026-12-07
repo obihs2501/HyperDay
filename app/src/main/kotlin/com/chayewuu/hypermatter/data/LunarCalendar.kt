@@ -142,6 +142,12 @@ object LunarCalendar {
         return sum + if (leapMonth(year) != 0) leapMonthDays(year) else 0
     }
 
+    // Prefix sums of the packed calendar table. Date conversions no longer
+    // walk every year since 1900 for each event or each recurrence candidate.
+    private val yearStartOffsets = IntArray(LUNAR_YEAR_MAX - BASE_YEAR + 2).apply {
+        for (i in 1 until size) this[i] = this[i - 1] + yearDays(BASE_YEAR + i - 1)
+    }
+
     /**
      * Last solar day covered by [LUNAR_INFO]: end of lunar 2100 (2101-01-28).
      * Dates after this are outside the supported range and clamp to it.
@@ -158,14 +164,11 @@ object LunarCalendar {
             else -> date
         }
 
-        var offset = ChronoUnit.DAYS.between(BASE_DATE, d).toInt()
-        var year = BASE_YEAR
-        while (year <= 2100) {
-            val days = yearDays(year)
-            if (offset < days) break
-            offset -= days
-            year++
-        }
+        val solarOffset = ChronoUnit.DAYS.between(BASE_DATE, d).toInt()
+        val match = yearStartOffsets.binarySearch(solarOffset)
+        val yearIndex = if (match >= 0) match else -match - 2
+        val year = BASE_YEAR + yearIndex
+        var offset = solarOffset - yearStartOffsets[yearIndex]
         val leap = leapMonth(year)
         var month = 1
         var isLeap = false
@@ -202,8 +205,7 @@ object LunarCalendar {
         val useLeap = isLeapMonth && leap == month
         val actualDay = day.coerceIn(1, monthDays(year, month, useLeap))
 
-        var offset = 0
-        for (y in BASE_YEAR until year) offset += yearDays(y)
+        var offset = yearStartOffsets[year - BASE_YEAR]
         var m = 1
         var isLeap = false
         while (m < month || (m == month && isLeap != useLeap)) {

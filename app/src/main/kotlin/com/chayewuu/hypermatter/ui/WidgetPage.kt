@@ -123,15 +123,14 @@ fun WidgetPage(
     // 🦌🦌记录器 widgets read DeerTrackerStore rather than countdown events.
     val deerRecords = remember { DeerTrackerStore.getRecords(context) }
 
-    val upcoming = events
-        .filter { !DateUtils.isPastEvent(it) }
-        .sortedBy { DateUtils.effectiveEpochDay(it) }
-
     // Widget feed: upcoming soonest first, then past most-recent (matches
     // the list/minimal widget providers).
-    val feed = upcoming + events
-        .filter { DateUtils.isPastEvent(it) }
-        .sortedByDescending { DateUtils.effectiveEpochDay(it) }
+    val today = DateUtils.today()
+    val feed = remember(events, today) {
+        val (upcoming, past) = events.partition { !DateUtils.isPastEvent(it, today) }
+        upcoming.map { it to DateUtils.effectiveDate(it, today).toEpochDay() }
+            .sortedBy { it.second }.map { it.first } + past.sortedByDescending { it.epochDay }
+    }
 
     val barBackdrop = rememberBlurBackdrop()
     val glassBackdrop = rememberGlassBackdrop()

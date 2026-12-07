@@ -56,6 +56,7 @@ import com.chayewuu.hypermatter.ui.theme.LocalSettingsStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -256,7 +257,7 @@ fun UpdatePage(onBack: () -> Unit, onOpenSettings: () -> Unit) {
 
     fun startDownload() {
         val release = latestRelease ?: return
-        if (isDownloading) return
+        if (downloadJob != null) return
 
         AppUpdater.downloadedApk(context, release.tagName)?.let {
             downloadComplete = true
@@ -274,12 +275,8 @@ fun UpdatePage(onBack: () -> Unit, onOpenSettings: () -> Unit) {
         downloadJob = scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    AppUpdater.downloadApk(context, release) { progress ->
+                    AppUpdater.downloadApk(context, release, checkCancelled = { ensureActive() }) { progress ->
                         downloadProgress = progress
-                        // Cancellation: the cancel handler flips isDownloading
-                        // before cancelling the job; the IO loop notices on the
-                        // next progress tick and unwinds through here.
-                        if (!isDownloading) throw CancellationException("下载已取消")
                     }
                 }
                 downloadComplete = true
@@ -303,8 +300,9 @@ fun UpdatePage(onBack: () -> Unit, onOpenSettings: () -> Unit) {
         showCancelDownloadDialog = false
         isDownloading = false
         downloadProgress = 0f
+        // Keep the job reserved until its cleanup finishes; a new download
+        // must not race the canceled job deleting or closing the previous file.
         downloadJob?.cancel()
-        downloadJob = null
         if (hadDownload) {
             Toast.makeText(context, "已取消下载", Toast.LENGTH_SHORT).show()
         }
@@ -313,7 +311,7 @@ fun UpdatePage(onBack: () -> Unit, onOpenSettings: () -> Unit) {
     // Three-dot menu → 下载最新安装包: export the latest APK to the system
     // Downloads folder (HyperIntervals pattern) instead of installing it.
     fun startLatestApkDownload() {
-        if (isDownloading) {
+        if (downloadJob != null) {
             Toast.makeText(context, "安装包正在下载中", Toast.LENGTH_SHORT).show()
             return
         }
@@ -332,9 +330,8 @@ fun UpdatePage(onBack: () -> Unit, onOpenSettings: () -> Unit) {
         downloadJob = scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    AppUpdater.downloadApkToDownloads(context, release) { progress ->
+                    AppUpdater.downloadApkToDownloads(context, release, checkCancelled = { ensureActive() }) { progress ->
                         downloadProgress = progress
-                        if (!isDownloading) throw CancellationException("下载已取消")
                     }
                 }
                 Toast.makeText(context, "已保存到 /sdcard/Download/HyperDay", Toast.LENGTH_LONG).show()
@@ -580,19 +577,8 @@ fun UpdatePage(onBack: () -> Unit, onOpenSettings: () -> Unit) {
                 }
 
                 UpdateProgressButton(
-                    text = when (mainAction) {
-                        UpdatePageAction.CHECKING -> "检查更新中..."
-                        UpdatePageAction.DOWNLOADING -> if (downloadProgress > 0f) {
-                            "下载中 ${(downloadProgress * 100).toInt()}%"
-                        } else {
-                            "下载中..."
-                        }
-                        UpdatePageAction.INSTALL -> "安装新版本"
-                        UpdatePageAction.DOWNLOAD -> "下载新版本"
-                        UpdatePageAction.CHECK -> "检查更新"
-                    },
-                    progress = downloadProgress,
-                    showProgress = isDownloading,
+                    action = mainAction,
+                    readProgress = { downloadProgress },
                     muted = !effectiveHasUpdate,
                     // Background refresh leaves the existing CTA visually stable;
                     // onMainButtonClick still rejects a duplicate check.
@@ -645,15 +631,23 @@ fun UpdatePage(onBack: () -> Unit, onOpenSettings: () -> Unit) {
  */
 @Composable
 private fun UpdateProgressButton(
-    text: String,
-    progress: Float,
-    showProgress: Boolean,
+    action: UpdatePageAction,
+    readProgress: () -> Float,
     muted: Boolean,
     enabled: Boolean,
     isDarkTheme: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val showProgress = action == UpdatePageAction.DOWNLOADING
+    val progress = if (showProgress) readProgress() else 0f
+    val text = when (action) {
+        UpdatePageAction.CHECKING -> "检查更新中..."
+        UpdatePageAction.DOWNLOADING -> if (progress > 0f) "下载中 ${(progress * 100).toInt()}%" else "下载中..."
+        UpdatePageAction.INSTALL -> "安装新版本"
+        UpdatePageAction.DOWNLOAD -> "下载新版本"
+        UpdatePageAction.CHECK -> "检查更新"
+    }
     val animatedProgress = animateFloatAsState(
         targetValue = if (showProgress) progress.coerceIn(0f, 1f) else 0f,
         animationSpec = tween(180),

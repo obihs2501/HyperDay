@@ -15,7 +15,7 @@ import kotlinx.serialization.json.Json
  *
  * Events are stored as a single JSON array under key "events".
  * The class also exposes a [StateFlow] so Compose can observe changes.
- * Every write also refreshes the home-screen widgets.
+ * Changes to widget-visible event data also refresh the home-screen widgets.
  */
 class EventStore(context: Context) {
 
@@ -39,11 +39,10 @@ class EventStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    private fun persist(list: List<CountdownEvent>) {
+    private fun persist(list: List<CountdownEvent>, refreshWidgets: Boolean = true) {
         val raw = json.encodeToString(ListSerializer(CountdownEvent.serializer()), list)
         prefs.edit().putString(KEY_EVENTS, raw).apply()
-        // Keep home-screen widgets in sync with every data change.
-        runCatching { updateAllWidgets(appContext) }
+        if (refreshWidgets) runCatching { updateAllWidgets(appContext) }
     }
 
     fun add(event: CountdownEvent) {
@@ -59,8 +58,11 @@ class EventStore(context: Context) {
     }
 
     fun update(event: CountdownEvent) {
-        val updated = _events.value.map { if (it.id == event.id) event else it }
-        persist(updated)
+        val current = _events.value
+        val previous = current.firstOrNull { it.id == event.id } ?: return
+        if (event == previous) return
+        val updated = current.map { if (it.id == event.id) event else it }
+        persist(updated, refreshWidgets = previous.withoutDetailStyle() != event.withoutDetailStyle())
         _events.value = updated
     }
 

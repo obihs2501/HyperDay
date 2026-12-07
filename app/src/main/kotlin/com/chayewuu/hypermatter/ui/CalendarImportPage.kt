@@ -102,7 +102,10 @@ fun CalendarImportPage(onBack: () -> Unit) {
     val importedRefs = remember(events) {
         events.mapNotNull { it.sourceRef }.toSet()
     }
-    val candidates = systemEvents.filter { it.sourceRef !in importedRefs }
+    val candidates = remember(systemEvents, importedRefs) {
+        systemEvents.filter { it.sourceRef !in importedRefs }
+    }
+    val groups = remember(candidates) { candidates.groupBy { it.calendarName } }
     val alreadyImported = systemEvents.size - candidates.size
 
     suspend fun loadEvents() {
@@ -267,7 +270,6 @@ fun CalendarImportPage(onBack: () -> Unit) {
                             }
                         } else {
                             // One group per system calendar, one check row per event.
-                            val groups = candidates.groupBy { it.calendarName }
                             groups.forEach { (calendarName, groupEvents) ->
                                 item(key = "group_$calendarName") {
                                     Column(Modifier.animateItem()) {

@@ -12,6 +12,8 @@ import com.chayewuu.hypermatter.BuildConfig
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -187,6 +189,7 @@ object AppUpdater {
     fun downloadApk(
         context: Context,
         release: Release,
+        checkCancelled: () -> Unit = {},
         onProgress: (Float) -> Unit,
     ): File {
         val target = File(context.filesDir, "update-${release.tagName}.apk")
@@ -195,7 +198,7 @@ object AppUpdater {
         var lastError: IOException? = null
         for (prefix in prefixes) {
             try {
-                downloadTo(prefix + release.apkUrl, target, onProgress)
+                downloadTo(prefix + release.apkUrl, target, checkCancelled, onProgress)
                 if (target.length() > 0) {
                     cleanOldApks(context, keepTag = release.tagName)
                     return target
@@ -216,6 +219,7 @@ object AppUpdater {
     fun downloadApkToDownloads(
         context: Context,
         release: Release,
+        checkCancelled: () -> Unit = {},
         onProgress: (Float) -> Unit,
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -241,7 +245,7 @@ object AppUpdater {
         try {
             for (prefix in prefixes) {
                 try {
-                    downloadToUri(context, prefix + release.apkUrl, uri, onProgress)
+                    downloadToUri(context, prefix + release.apkUrl, uri, checkCancelled, onProgress)
                     context.contentResolver.update(
                         uri,
                         ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) },
@@ -310,7 +314,13 @@ object AppUpdater {
         }
     }
 
-    private fun downloadTo(url: String, target: File, onProgress: (Float) -> Unit) {
+    private fun downloadTo(
+        url: String,
+        target: File,
+        checkCancelled: () -> Unit,
+        onProgress: (Float) -> Unit,
+    ) {
+        checkCancelled()
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = CONNECT_TIMEOUT_MS
@@ -323,15 +333,7 @@ object AppUpdater {
             val total = connection.contentLengthLong
             target.outputStream().use { out ->
                 connection.inputStream.use { input ->
-                    val buffer = ByteArray(16 * 1024)
-                    var read = 0L
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        out.write(buffer, 0, n)
-                        read += n
-                        if (total > 0) onProgress((read.toDouble() / total).toFloat().coerceIn(0f, 1f))
-                    }
+                    copyDownload(input, out, total, checkCancelled, onProgress)
                 }
             }
         } finally {
@@ -344,8 +346,10 @@ object AppUpdater {
         context: Context,
         url: String,
         uri: Uri,
+        checkCancelled: () -> Unit,
         onProgress: (Float) -> Unit,
     ) {
+        checkCancelled()
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = CONNECT_TIMEOUT_MS
@@ -358,20 +362,40 @@ object AppUpdater {
             val total = connection.contentLengthLong
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 connection.inputStream.use { input ->
-                    val buffer = ByteArray(16 * 1024)
-                    var read = 0L
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        out.write(buffer, 0, n)
-                        read += n
-                        if (total > 0) onProgress((read.toDouble() / total).toFloat().coerceIn(0f, 1f))
-                    }
+                    copyDownload(input, out, total, checkCancelled, onProgress)
                 }
             } ?: throw IOException("无法写入下载文件")
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun copyDownload(
+        input: InputStream,
+        out: OutputStream,
+        total: Long,
+        checkCancelled: () -> Unit,
+        onProgress: (Float) -> Unit,
+    ) {
+        val buffer = ByteArray(16 * 1024)
+        var received = 0L
+        var lastReport = System.nanoTime()
+        while (true) {
+            checkCancelled()
+            val count = input.read(buffer)
+            checkCancelled()
+            if (count < 0) break
+            out.write(buffer, 0, count)
+            received += count
+            if (total > 0) {
+                val now = System.nanoTime()
+                if (received < total && now - lastReport >= 100_000_000L) {
+                    onProgress((received.toDouble() / total).toFloat())
+                    lastReport = now
+                }
+            }
+        }
+        if (total > 0) onProgress((received.toDouble() / total).toFloat().coerceIn(0f, 1f))
     }
 
     private fun friendlyError(e: Exception): String = when (e) {

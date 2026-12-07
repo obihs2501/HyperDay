@@ -122,10 +122,11 @@ object WidgetPrefs {
             .apply()
     }
 
-    fun getCountMode(context: Context, appWidgetId: Int): WidgetCountMode =
-        WidgetCountMode.entries.firstOrNull {
-            it.storageKey == prefs(context).getString(KEY_COUNT_MODE_PREFIX + appWidgetId, null)
-        } ?: WidgetCountMode.FOLLOW_EVENT
+    fun getCountMode(context: Context, appWidgetId: Int): WidgetCountMode {
+        val key = prefs(context).getString(KEY_COUNT_MODE_PREFIX + appWidgetId, null)
+        return WidgetCountMode.entries.firstOrNull { it.storageKey == key }
+            ?: WidgetCountMode.FOLLOW_EVENT
+    }
 
     fun setCountMode(context: Context, appWidgetId: Int, mode: WidgetCountMode) {
         prefs(context).edit().putString(KEY_COUNT_MODE_PREFIX + appWidgetId, mode.storageKey).apply()
@@ -134,14 +135,15 @@ object WidgetPrefs {
     /** Preserve existing card selections once, then retire the global key. */
     internal fun migrateLegacyCardBindings(
         context: Context,
-        installedCardIds: IntArray = AppWidgetManager.getInstance(context)
-            .getAppWidgetIds(ComponentName(context, CardWidget::class.java)),
+        installedCardIds: IntArray? = null,
     ) {
         val store = prefs(context)
         if (store.getBoolean("instance_binding_migrated", false)) return
         val oldId = store.getString("single_event_id", null)
         val editor = store.edit()
-        installedCardIds.forEach { id ->
+        val ids = installedCardIds ?: AppWidgetManager.getInstance(context)
+            .getAppWidgetIds(ComponentName(context, CardWidget::class.java))
+        ids.forEach { id ->
             if (!store.contains(KEY_INSTANCE_PREFIX + id)) {
                 editor.putString(KEY_INSTANCE_PREFIX + id, oldId ?: BINDING_AUTO)
             }

@@ -41,6 +41,27 @@ class LunarDateTest {
     }
 
     @Test
+    fun lunarYearAndLeapMonthOffsetsStayContiguous() {
+        val first = LocalDate.of(1900, 1, 31)
+        var solar = first
+        for (year in LunarCalendar.LUNAR_YEAR_MIN..LunarCalendar.LUNAR_YEAR_MAX) {
+            for (slot in LunarCalendar.monthsOf(year)) {
+                for (day in intArrayOf(1, slot.days)) {
+                    val expected = solar.plusDays(day - 1L)
+                    val lunar = LunarCalendar.LunarDate(year, slot.month, day, slot.isLeap)
+                    assertEquals(expected, LunarCalendar.lunarToSolar(year, slot.month, day, slot.isLeap))
+                    assertEquals(lunar, LunarCalendar.solarToLunar(expected))
+                }
+                solar = solar.plusDays(slot.days.toLong())
+            }
+        }
+        val last = solar.minusDays(1)
+        assertEquals(last, LunarCalendar.MAX_SOLAR_DATE)
+        assertEquals(LunarCalendar.solarToLunar(first), LunarCalendar.solarToLunar(first.minusDays(1)))
+        assertEquals(LunarCalendar.solarToLunar(last), LunarCalendar.solarToLunar(last.plusDays(1)))
+    }
+
+    @Test
     fun knownFestivalsMatch() {
         val spring = LunarCalendar.solarToLunar(LocalDate.of(2024, 2, 10))
         assertEquals(1, spring.month)

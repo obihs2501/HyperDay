@@ -25,10 +25,10 @@ object DateUtils {
      * Recurring events never count as past — they always target the next
      * occurrence.
      */
-    fun isPastEvent(event: CountdownEvent): Boolean {
-        if (isRecurring(event)) return false
-        return event.isPast ?: (event.epochDay < todayEpochDay())
-    }
+    fun isPastEvent(event: CountdownEvent): Boolean = isPastEvent(event, today())
+
+    fun isPastEvent(event: CountdownEvent, now: LocalDate): Boolean =
+        !isRecurring(event) && (event.isPast ?: (event.epochDay < now.toEpochDay()))
 
     /** Whether this event repeats (daily/weekly/monthly/yearly/lunar-yearly). */
     fun isRecurring(event: CountdownEvent): Boolean = effectiveRepeatType(event) != 0

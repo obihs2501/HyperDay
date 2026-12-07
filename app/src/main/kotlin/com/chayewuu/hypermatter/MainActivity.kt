@@ -1,7 +1,9 @@
 package com.chayewuu.hypermatter
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.view.RoundedCorner
@@ -12,8 +14,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +28,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -44,13 +48,16 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.chayewuu.hypermatter.data.CalendarSyncManager
 import com.chayewuu.hypermatter.data.CategoryStore
+import com.chayewuu.hypermatter.data.DateUtils
 import com.chayewuu.hypermatter.data.EventStore
 import com.chayewuu.hypermatter.data.EventViewModel
 import com.chayewuu.hypermatter.data.NoticeFetcher
 import com.chayewuu.hypermatter.data.ReminderStore
 import com.chayewuu.hypermatter.data.SettingsStore
+import com.chayewuu.hypermatter.data.withoutDetailStyle
 import com.chayewuu.hypermatter.reminder.ReminderScheduler
 import com.chayewuu.hypermatter.ui.AboutPage
 import com.chayewuu.hypermatter.ui.AddEventBottomSheet
@@ -83,6 +90,7 @@ import com.chayewuu.hypermatter.ui.theme.LocalReminderStore
 import com.chayewuu.hypermatter.ui.theme.LocalSettingsStore
 import com.chayewuu.hypermatter.ui.theme.MiuixAppTheme
 import com.kyant.backdrop.isRenderEffectSupported
+import java.time.LocalDate
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -101,7 +109,8 @@ import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import com.chayewuu.hypermatter.ui.AppIcons
 import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
-import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
+import top.yukonga.miuix.kmp.basic.LocalNavigationBarDisplayMode
+import top.yukonga.miuix.kmp.basic.NavigationBarDisplayMode
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.glassPanel
@@ -109,6 +118,7 @@ import top.yukonga.miuix.kmp.material.GlassShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.background
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -127,6 +137,32 @@ class MainActivity : ComponentActivity() {
 
     /** 🦌🦌记录器 widget deep link: open the recorder page. */
     private val pendingDeerTracker = mutableStateOf(false)
+    private val today = mutableStateOf(DateUtils.today())
+    private val dateChanges = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            today.value = DateUtils.today()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ContextCompat.registerReceiver(
+            this,
+            dateChanges,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_DATE_CHANGED)
+                addAction(Intent.ACTION_TIME_CHANGED)
+                addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        today.value = DateUtils.today()
+    }
+
+    override fun onStop() {
+        unregisterReceiver(dateChanges)
+        super.onStop()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -183,7 +219,7 @@ class MainActivity : ComponentActivity() {
                     LocalCategoryStore provides categoryStore,
                     LocalReminderStore provides reminderStore,
                 ) {
-                    App(pendingEventId, pendingDeerTracker)
+                    App(pendingEventId, pendingDeerTracker, today)
                 }
             }
         }
@@ -288,6 +324,7 @@ private fun rememberSystemCornerRadius(): Dp {
 private fun App(
     pendingEventId: MutableState<String?>,
     pendingDeerTracker: MutableState<Boolean>,
+    today: State<LocalDate>,
 ) {
     // Liquid Glass app style: enabled by the settings switch and only when
     // the device supports RenderEffect (API 31+); below that every glass
@@ -302,8 +339,9 @@ private fun App(
     val eventViewModel = LocalEventViewModel.current
     val events by eventViewModel.events.collectAsState()
     val context = LocalContext.current
-    LaunchedEffect(events) {
-        prewarmWallpaperThumbs(context, events.mapNotNull { it.wallpaperUri })
+    val wallpaperUris = remember(events) { events.mapNotNull { it.wallpaperUri }.distinct() }
+    LaunchedEffect(context, wallpaperUris) {
+        prewarmWallpaperThumbs(context, wallpaperUris)
     }
 
     val backStack = rememberNavBackStack<Route>(Route.Main)
@@ -314,10 +352,11 @@ private fun App(
     // The same hook drives 自动同步: with the switch on, the system calendar
     // is rebuilt from the current selection after every data change (and on
     // start), off the main thread and silent unless it fails.
-    LaunchedEffect(events) {
+    val eventData = remember(events) { events.map { it.withoutDetailStyle() } }
+    LaunchedEffect(context, eventData) {
         runCatching { ReminderScheduler.reschedule(context) }
         withContext(Dispatchers.IO) {
-            runCatching { CalendarSyncManager.autoSyncIfEnabled(context, events) }
+            runCatching { CalendarSyncManager.autoSyncIfEnabled(context, eventData) }
         }
     }
 
@@ -366,6 +405,7 @@ private fun App(
         ) {
             entry<Route.Main> {
                 MainTabs(
+                    today = today,
                     onOpenEvent = { backStack.add(Route.EventDetail(it)) },
                     onOpenAbout = { backStack.add(Route.About) },
                     onOpenTheme = { backStack.add(Route.Theme) },
@@ -435,6 +475,7 @@ private fun App(
 
 @Composable
 private fun MainTabs(
+    today: State<LocalDate>,
     onOpenEvent: (String) -> Unit,
     onOpenAbout: () -> Unit,
     onOpenTheme: () -> Unit,
@@ -533,17 +574,27 @@ private fun MainTabs(
     val floatingBottomBar by settingsStore.floatingBottomBar.collectAsState()
     val glassBottomBar by settingsStore.glassBottomBar.collectAsState()
 
-    val navItems = listOf(
-        NavigationItem("首页", AppIcons.Home),
-        NavigationItem("小工具", AppIcons.GridView),
-        NavigationItem("设置", AppIcons.Settings),
+    val navItems = remember {
+        listOf(
+            NavigationItem("首页", AppIcons.Home),
+            NavigationItem("小工具", AppIcons.GridView),
+            NavigationItem("设置", AppIcons.Settings),
+        )
+    }
+
+    val titles = remember { listOf("HyperDay", "小工具", "设置") }
+
+    // Only the glass navigation samples the whole pager. Page top bars
+    // record their own scroll content independently of this backdrop.
+    val navigationAppearance = updateTransition(
+        targetState = floatingBottomBar to glassBottomBar,
+        label = "navigationAppearance",
     )
-
-    val titles = listOf("HyperDay", "小工具", "设置")
-
-    // Page canvas: `surface` (light gray / dark black). This shell backdrop
-    // feeds only the fixed navigation; each moving page records its own bar.
-    val backdrop = rememberBlurBackdrop()
+    // An interrupted crossfade can still have earlier content on screen.
+    // Retain its backdrop until the appearance transition settles.
+    val needsBackdrop = navigationAppearance.currentState.second ||
+        navigationAppearance.targetState.second || navigationAppearance.isRunning
+    val backdrop = if (needsBackdrop) rememberBlurBackdrop() else null
     // Legacy card glass still samples a separate flat canvas. Native Miuix
     // navigation samples the ordinary Miuix backdrop, outside its recording.
     val glassCanvasBackdrop = rememberGlassBackdrop()
@@ -570,10 +621,8 @@ private fun MainTabs(
         bottomBar = {
             // Layout and material are independent. Native upstream components
             // supply their own selection, press and glass animations.
-            AnimatedContent(
-                targetState = floatingBottomBar to glassBottomBar,
+            navigationAppearance.AnimatedContent(
                 transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "navigationAppearance",
             ) { (floating, glass) ->
                 when {
                     floating && glass -> GlassNavigationBar(
@@ -583,14 +632,16 @@ private fun MainTabs(
                         backdrop = backdrop,
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
-                    floating -> FloatingNavigationBar {
-                        navItems.forEachIndexed { index, item ->
-                            FloatingNavigationBarItem(
-                                selected = selectedIndex == index,
-                                onClick = { selectPage(index) },
-                                icon = item.icon,
-                                label = item.label,
-                            )
+                    floating -> Box(Modifier.padding(horizontal = 12.dp)) {
+                        FloatingNavigationBar {
+                            // The upstream floating item uses its label only for
+                            // accessibility. Reuse the labeled item so the material
+                            // switch changes the surface, not the visible captions.
+                            CompositionLocalProvider(
+                                LocalNavigationBarDisplayMode provides NavigationBarDisplayMode.IconAndText,
+                            ) {
+                                Row(Modifier.fillMaxWidth(), content = navBarContent)
+                            }
                         }
                     }
                     glass -> Box(
@@ -614,20 +665,19 @@ private fun MainTabs(
             }
         },
     ) { paddingValues ->
-        // Record the pager content into the backdrops so the blurred top bar
-        // and the glass nav bar can sample whatever scrolls beneath them.
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
-        ) {
+        Box(Modifier.fillMaxSize()) {
             // Flat-canvas recorder for the glass cards/FAB: a sibling with no
             // glass inside, keeping the render tree acyclic.
             GlassCanvasRecorder(glassCanvasBackdrop)
             CompositionLocalProvider(LocalGlassBackdrop provides glassCanvasBackdrop) {
                 HorizontalPager(
                     state = pagerState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().then(
+                        if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier,
+                    ),
+                    // There are only three roots. Keeping the far end laid out
+                    // avoids first measuring Home midway through Settings -> Home.
+                    beyondViewportPageCount = 2,
                     overscrollEffect = null,
                     verticalAlignment = androidx.compose.ui.Alignment.Top,
                 ) { page ->
@@ -659,6 +709,7 @@ private fun MainTabs(
                                 0 -> HomePage(
                                     contentPadding = contentPadding,
                                     scrollBehavior = homeScrollBehavior,
+                                    today = today.value,
                                     onOpenEvent = onOpenEvent,
                                     onAddClick = { openAddSheet(homeSelectedCategory) },
                                     // FAB stays consistent across all four navigation combinations.

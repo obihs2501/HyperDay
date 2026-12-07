@@ -1625,14 +1625,21 @@ private fun avgLuminance(bitmap: Bitmap): Float {
     val w = bitmap.width
     val h = bitmap.height
     if (w <= 0 || h <= 0) return 0f
-    val pixels = IntArray(w * h)
-    bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-    val step = maxOf(1, pixels.size / 10000)
+    // Keep the same sampled pixels without allocating a second full-size image.
+    val row = IntArray(w)
+    val pixelCount = w * h
+    val step = maxOf(1, pixelCount / 10000)
     var sum = 0f
     var count = 0
     var index = 0
-    while (index < pixels.size) {
-        val p = pixels[index]
+    var loadedY = -1
+    while (index < pixelCount) {
+        val y = index / w
+        if (y != loadedY) {
+            bitmap.getPixels(row, 0, w, 0, y, w, 1)
+            loadedY = y
+        }
+        val p = row[index % w]
         val r = (p shr 16 and 0xFF) / 255f
         val g = (p shr 8 and 0xFF) / 255f
         val b = (p and 0xFF) / 255f
