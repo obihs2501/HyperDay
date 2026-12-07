@@ -19,7 +19,7 @@ import java.net.URL
  * { "id": "2026-09-10-1", "title": "标题", "content": "正文" }
  * ```
  *
- *  * Gitee raw (main source, reachable from CN) then GitHub raw mirror.
+ *  * GitHub raw at the fork's main branch.
  *  * `latest` display mode: the dialog reappears whenever the server's
  *    `id` changes (bump the id to re-notify every user once).
  *  * `always` display mode: shows on every launch.
@@ -40,18 +40,17 @@ object NoticeFetcher {
     const val DISPLAY_MODE_LATEST = "latest"
     const val DISPLAY_MODE_ALWAYS = "always"
 
-    // Gitee-only notice source (direct CN access, no fallback needed).
     // The file is notice.json at the repo root:
-    // https://gitee.com/chayewuuu/HyperDay/blob/main/notice.json
-    private const val GITEE_URL =
-        "https://gitee.com/chayewuuu/HyperDay/raw/main/notice.json"
+    // https://github.com/obihs2501/HyperDay/blob/main/notice.json
+    private const val NOTICE_URL =
+        "https://raw.githubusercontent.com/obihs2501/HyperDay/main/notice.json"
 
     private const val CONNECT_TIMEOUT_MS = 8_000
     private const val READ_TIMEOUT_MS = 8_000
     private const val USER_AGENT = "HyperDay-Android"
 
     /** Blocking; call from Dispatchers.IO. Returns null on failure. */
-    fun fetch(): RemoteNotice? = runCatching { fetchFrom(GITEE_URL) }.getOrNull()
+    fun fetch(): RemoteNotice? = runCatching { fetchFrom(NOTICE_URL) }.getOrNull()
 
     private fun fetchFrom(url: String): RemoteNotice? {
         val connection = URL(url).openConnection() as HttpURLConnection

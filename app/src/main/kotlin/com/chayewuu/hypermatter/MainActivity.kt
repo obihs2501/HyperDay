@@ -729,7 +729,7 @@ private fun MainTabs(
 }
 
 /**
- * Startup remote-notice host: fetches notice.json (Gitee → GitHub proxy,
+ * Startup remote-notice host: fetches notice.json (GitHub raw at the fork,
  * daily cache) and shows an OverlayDialog when the notice id is unseen.
  * Tapping 完成 marks it seen; tapping outside only hides it for this
  * launch, so the notice resurfaces until acknowledged.

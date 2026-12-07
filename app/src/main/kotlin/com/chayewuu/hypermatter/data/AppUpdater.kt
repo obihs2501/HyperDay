@@ -16,23 +16,16 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Releases-based in-app updater (在线更新), with a selectable download
- * source: Gitee (国内直连) or GitHub (direct + public proxy mirrors).
+ * Releases-based in-app updater (在线更新) for this fork.
  *
- * Gitee: https://gitee.com/api/v5/repos/ChaYeWuu/HyperDay/releases/latest —
- * same tag_name / name / body / assets[].browser_download_url shape as the
- * GitHub API, and the asset URL is directly reachable from CN networks.
- * GitHub: api.github.com first, then gh-proxy / ghproxy mirrors.
- *
- * The chosen source is persisted in the "update_prefs" preferences
- * ("download_source": auto | gitee | github; auto = gitee → github).
+ * GitHub: api.github.com first, then gh-proxy / ghproxy mirrors. The asset
+ * URL is downloaded directly first and through the same public proxies
+ * afterwards, so updates stay reachable from networks that cannot reach
+ * GitHub directly.
  */
 object AppUpdater {
 
-    private const val REPO = "ChaYeWuu/HyperDay"
-    // Gitee mirror (owner differs: chayewuuu vs ChaYeWuu on GitHub).
-    private const val GITEE_API =
-        "https://gitee.com/api/v5/repos/chayewuuu/HyperDay/releases/latest"
+    private const val REPO = "obihs2501/HyperDay"
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 20_000
     private const val USER_AGENT = "HyperDay-Android"
@@ -47,22 +40,7 @@ object AppUpdater {
     /** GitHub download URL prefixes to try in order ("" = direct). */
     private val GITHUB_DOWNLOAD_PREFIXES = listOf("", "https://gh-proxy.com/", "https://ghproxy.net/")
 
-    // ------------------------------------------------------------------
-    // Download source preference
-    // ------------------------------------------------------------------
-
-    const val SOURCE_AUTO = "auto"
-    const val SOURCE_GITEE = "gitee"
     const val SOURCE_GITHUB = "github"
-
-    fun getDownloadSource(context: Context): String =
-        context.getSharedPreferences("update_prefs", Context.MODE_PRIVATE)
-            .getString("download_source", SOURCE_AUTO) ?: SOURCE_AUTO
-
-    fun setDownloadSource(context: Context, source: String) {
-        context.getSharedPreferences("update_prefs", Context.MODE_PRIVATE)
-            .edit().putString("download_source", source).apply()
-    }
 
     data class Release(
         val tagName: String,
@@ -71,7 +49,7 @@ object AppUpdater {
         val apkUrl: String,
         val htmlUrl: String,
         val publishedAt: String,
-        /** Where this release was fetched from: "gitee" or "github". */
+        /** Where this release was fetched from. */
         val source: String,
     ) {
         /** "v1.2.0" style display version derived from the tag. */
@@ -110,19 +88,13 @@ object AppUpdater {
     // ------------------------------------------------------------------
 
     /**
-     * Blocking; call from Dispatchers.IO. Tries the sources selected by the
-     * persisted download-source preference (auto = Gitee → GitHub).
+     * Blocking; call from Dispatchers.IO. Tries GitHub directly first, then
+     * the public proxy mirrors.
      */
-    fun checkForUpdate(context: Context): CheckResult {
-        val source = getDownloadSource(context)
-        val urls = when (source) {
-            SOURCE_GITEE -> listOf(GITEE_API)
-            SOURCE_GITHUB -> GITHUB_API_BASES.map { "$it/repos/$REPO/releases/latest" }
-            else -> listOf(GITEE_API) + GITHUB_API_BASES.map { "$it/repos/$REPO/releases/latest" }
-        }
+    fun checkForUpdate(@Suppress("UNUSED_PARAMETER") context: Context): CheckResult {
+        val urls = GITHUB_API_BASES.map { "$it/repos/$REPO/releases/latest" }
         var lastError = "无法连接更新服务器"
         for (url in urls) {
-            val isGitee = url.contains("gitee.com")
             try {
                 val body = httpGet(url) ?: continue
                 val json = JSONObject(body)
@@ -153,10 +125,9 @@ object AppUpdater {
                     body = json.optString("body"),
                     apkUrl = apkUrl,
                     htmlUrl = json.optString("html_url"),
-                    // Gitee uses created_at; GitHub uses published_at.
                     publishedAt = json.optString("published_at")
                         .ifBlank { json.optString("created_at") },
-                    source = if (isGitee) SOURCE_GITEE else SOURCE_GITHUB,
+                    source = SOURCE_GITHUB,
                 )
                 return CheckResult.Checked(
                     hasUpdate = isNewerVersion(release.versionLabel, BuildConfig.VERSION_NAME),
@@ -181,8 +152,7 @@ object AppUpdater {
     /**
      * Downloads the release APK into filesDir, reporting progress 0..1.
      * Blocking; call from Dispatchers.IO. Throws IOException on failure.
-     * Gitee asset URLs are directly reachable; GitHub URLs fall back to
-     * the public proxy mirrors.
+     * Downloads directly first, then falls back to the public proxy mirrors.
      */
     fun downloadApk(
         context: Context,
@@ -190,8 +160,7 @@ object AppUpdater {
         onProgress: (Float) -> Unit,
     ): File {
         val target = File(context.filesDir, "update-${release.tagName}.apk")
-        val prefixes = if (release.source == SOURCE_GITEE) listOf("")
-        else GITHUB_DOWNLOAD_PREFIXES
+        val prefixes = GITHUB_DOWNLOAD_PREFIXES
         var lastError: IOException? = null
         for (prefix in prefixes) {
             try {
@@ -235,8 +204,7 @@ object AppUpdater {
             values,
         ) ?: throw IOException("无法创建下载文件")
 
-        val prefixes = if (release.source == SOURCE_GITEE) listOf("")
-        else GITHUB_DOWNLOAD_PREFIXES
+        val prefixes = GITHUB_DOWNLOAD_PREFIXES
         var lastError: IOException? = null
         try {
             for (prefix in prefixes) {

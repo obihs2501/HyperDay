@@ -25,7 +25,7 @@
 - **同步系统日历** — 自由勾选要同步的倒数日，重复事件按周期写入本地日历，支持自动同步（数据变动后自动更新）与一键移除
 - **从系统日历导入** — 把系统日历中的日程勾选导入为倒数日，带来源标记、重复导入自动更新
 - **生日年龄与生肖** — 「生日」分类自动按年重复，卡片与详情页显示「距离 20 岁 · 属狗」（生日当天显示实岁），生肖按春节切换
-- **应用内在线更新** — 检查新版本、下载进度与安装一条龙，GitHub / Gitee 双下载源自动回退
+- **应用内在线更新** — 检查新版本、下载进度与安装一条龙，GitHub 直连失败时自动切换加速镜像
 - **🦌🦌记录器** — 长按日期打卡的戒断记录器，月历视图与戒断统计（已戒天数 / 最长戒断 / 破戒次数）
 - **远程公告** — 启动时拉取云端公告，重要通知直达所有用户
 - **小工具页** — 底部独立工具集合页，更多工具持续加入
@@ -45,7 +45,7 @@
 ## 构建
 
 ```bash
-git clone https://github.com/ChaYeWuu/HyperDay.git
+git clone https://github.com/obihs2501/HyperDay.git
 cd HyperDay
 ./gradlew assembleDebug
 # 产物: app/build/outputs/apk/debug/app-debug.apk
@@ -54,6 +54,12 @@ cd HyperDay
 要求：JDK 21+、Android SDK（compileSdk 37）。
 
 ## 更新日志
+
+### v1.4.1
+
+- 变更 应用内在线更新改为检测本 fork 仓库，下载源统一为 GitHub（直连 + 加速镜像）
+- 移除 Gitee 下载源与关于页、更新页中的酷安入口
+- 新增 致谢中补充原项目 HyperDay 与作者 ChaYeWuu
 
 ### v1.4.0
 
@@ -86,7 +92,7 @@ cd HyperDay
 ### v1.2.0
 
 - 新增 同步系统日历（自由勾选要同步的倒数日，重复事件按周期写入，支持一键移除）
-- 新增 应用内在线更新（GitHub / Gitee 双下载源自动回退，含软件版本页、更新日志与下载进度）
+- 新增 应用内在线更新（GitHub 直连与加速镜像自动回退，含软件版本页、更新日志与下载进度）
 - 新增 底部「小工具」页面与首个工具：🦌🦌记录器（长按打卡 + 戒断统计）
 - 新增 远程公告弹窗，重要通知直达所有用户
 - 新增 危险操作统一确认弹窗，确认按钮统一品牌蓝
@@ -187,7 +193,7 @@ app/src/main/kotlin/com/chayewuu/hypermatter/
 - [MaterialKolor](https://github.com/jordond/materialkolor) — Material You 动态取色（Miuix 莫奈取色传递依赖）
 - [Shizuku](https://github.com/RikkaApps/Shizuku) — 特权 UserService 框架（Apache-2.0），小米超级岛提醒的 XMSF 网络旁路基于其实现
 - [NexioSchedule](https://github.com/HaoZai000/NexioSchedule) — 小米超级岛与 Android 16 实时动态通知的实现参考
-- [HyperIntervals](https://www.coolapk.com/u/2292343) — 酷安作者 ShallowY_ 的作品，软件版本页、工具页与更新流程的设计参考
+- [HyperDay](https://github.com/ChaYeWuu/HyperDay) — 原项目，本 fork 基于其开源代码继续维护
 - [Jetpack Compose](https://developer.android.com/compose) — Android 声明式 UI 框架
 
 ## 许可

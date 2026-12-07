@@ -19,8 +19,8 @@ android {
         applicationId = "com.chayewuu.hypermatter"
         minSdk = 24
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.4.0"
+        versionCode = 7
+        versionName = "1.4.1"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -84,7 +84,7 @@ android {
 androidComponents {
     onVariants { variant ->
         // Rename the built APK to HyperDay-v<versionName>.apk so release
-        // attachments (GitHub / Gitee) carry a meaningful filename instead
+        // release attachments carry a meaningful filename instead
         // of the default app-{debug,release}.apk.
         variant.outputs.forEach { output ->
             output.outputFileName.set(

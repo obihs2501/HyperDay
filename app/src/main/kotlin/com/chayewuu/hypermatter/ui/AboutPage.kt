@@ -1,6 +1,5 @@
 package com.chayewuu.hypermatter.ui
 
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -64,16 +63,13 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 import androidx.compose.ui.graphics.BlendMode as ComposeBlendMode
 
-private const val REPO_URL = "https://github.com/ChaYeWuu/HyperDay"
-private const val AUTHOR_URL = "https://www.coolapk.com/u/40700674"
-private const val AUTHOR_DEEPLINK = "coolmarket://u/40700674"
+private const val REPO_URL = "https://github.com/obihs2501/HyperDay"
+private const val UPSTREAM_URL = "https://github.com/ChaYeWuu/HyperDay"
 private const val MIUIX_URL = "https://github.com/compose-miuix-ui/miuix"
 private const val BACKDROP_URL = "https://github.com/Kyant0/AndroidLiquidGlass"
 private const val MATERIALKOLOR_URL = "https://github.com/jordond/materialkolor"
 private const val SHIZUKU_URL = "https://github.com/RikkaApps/Shizuku"
 private const val NEXIO_URL = "https://github.com/HaoZai000/NexioSchedule"
-private const val HYPERINTERVALS_URL = "https://www.coolapk.com/u/2292343"
-private const val HYPERINTERVALS_DEEPLINK = "coolmarket://u/2292343"
 private const val KOTLIN_URL = "https://www.jetbrains.com/kotlin"
 
 // Official Miuix example card-blend presets
@@ -139,10 +135,6 @@ fun AboutPage(
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
         runCatching { context.startActivity(intent) }
     }
-
-    // Open the author's Coolapk profile in the Coolapk app via deep link,
-    // falling back to the web page when the app is not installed.
-    fun openAuthorHome() = openLink(context, AUTHOR_URL, AUTHOR_DEEPLINK)
 
     // Top-bar progressive blur samples the whole page (shader + content).
     val barBackdrop = rememberBlurBackdrop()
@@ -278,11 +270,6 @@ fun AboutPage(
                             onClick = { openUrl(REPO_URL) },
                         )
                         ArrowPreference(
-                            title = "作者主页",
-                            summary = "打开酷安个人主页",
-                            onClick = { openAuthorHome() },
-                        )
-                        ArrowPreference(
                             title = "开源许可",
                             summary = "查看第三方开源库",
                             onClick = { showLicenseDialog = true },
@@ -359,9 +346,8 @@ fun AboutPage(
                                 url = NEXIO_URL,
                             )
                             CreditEntry(
-                                description = "感谢 HyperIntervals 与其作者 ShallowY_，软件版本页、工具页与更新流程的设计参考自其作品。",
-                                url = HYPERINTERVALS_URL,
-                                deeplink = HYPERINTERVALS_DEEPLINK,
+                                description = "感谢原项目 HyperDay 及其作者 ChaYeWuu，本应用基于其开源代码继续维护。",
+                                url = UPSTREAM_URL,
                             )
                             CreditEntry(
                                 description = "感谢 JetBrains 的 Kotlin 与 kotlinx.serialization，本应用的数据层基于其构建。",
@@ -387,8 +373,7 @@ fun AboutPage(
                 "· Kotlin & kotlinx.serialization — JetBrains\n" +
                 "· Shizuku — RikkaApps 特权服务（超级岛提醒）\n" +
                 "· desugar_jdk_libs — Google\n\n" +
-                "超级岛与实时动态通知实现参考了 NexioSchedule 项目。\n" +
-                "软件版本页与更新流程设计参考了酷安 ShallowY_ 的 HyperIntervals。\n\n" +
+                "超级岛与实时动态通知实现参考了 NexioSchedule 项目。\n\n" +
                 "各项目的完整许可文本请见其源码仓库。",
             show = showLicenseDialog,
             onDismissRequest = { showLicenseDialog = false },
@@ -439,40 +424,15 @@ private fun BlurredCard(
     }
 }
 
-/**
- * Open a credit link. Coolapk entries pass a deep link: first try the
- * Coolapk app itself (explicit package), then the raw coolmarket:// link
- * (any handler), and finally the web page in a browser.
- */
-private fun openLink(context: Context, url: String, deeplink: String? = null) {
-    if (deeplink != null) {
-        try {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(deeplink)).apply {
-                    addCategory(Intent.CATEGORY_BROWSABLE)
-                    setPackage("com.coolapk.market")
-                },
-            )
-            return
-        } catch (_: ActivityNotFoundException) {
-            runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(deeplink)))
-            }.onSuccess { return }
-        }
-    }
+private fun openLink(context: Context, url: String) {
     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
 }
 
-/**
- * One credit entry: description text plus a tappable link line. The link
- * opens in the Coolapk app when a deep link is given and Coolapk is
- * installed; everything else opens in the browser.
- */
+/** One credit entry: description text plus a tappable link line. */
 @Composable
 private fun CreditEntry(
     description: String,
     url: String,
-    deeplink: String? = null,
 ) {
     val context = LocalContext.current
     Column {
@@ -490,7 +450,7 @@ private fun CreditEntry(
             fontSize = 13.sp,
             modifier = Modifier
                 .clip(RoundedCornerShape(4.dp))
-                .clickable { openLink(context, url, deeplink) },
+                .clickable { openLink(context, url) },
         )
     }
 }

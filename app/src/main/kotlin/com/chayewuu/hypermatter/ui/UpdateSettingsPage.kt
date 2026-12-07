@@ -17,21 +17,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.chayewuu.hypermatter.data.AppUpdater
 import com.chayewuu.hypermatter.ui.glass.GlassCanvasRecorder
 import com.chayewuu.hypermatter.ui.glass.LiquidGlassCard
 import com.chayewuu.hypermatter.ui.glass.LocalGlassBackdrop
 import com.chayewuu.hypermatter.ui.glass.rememberGlassBackdrop
 import androidx.compose.ui.graphics.Color
 import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.DropdownEntry
-import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -54,7 +50,6 @@ fun UpdateSettingsPage(onBack: () -> Unit) {
     val glassBackdrop = rememberGlassBackdrop()
 
     var autoCheck by remember { mutableStateOf(prefs.getBoolean("auto_check_update", true)) }
-    var downloadSource by remember { mutableStateOf(AppUpdater.getDownloadSource(context)) }
 
     Scaffold(
         containerColor = MiuixTheme.colorScheme.surface,
@@ -115,47 +110,9 @@ fun UpdateSettingsPage(onBack: () -> Unit) {
                                         .apply()
                                 },
                             )
-                            OverlayDropdownPreference(
+                            BasicComponent(
                                 title = "下载源",
-                                summary = when (downloadSource) {
-                                    AppUpdater.SOURCE_GITEE -> "Gitee（国内直连）"
-                                    AppUpdater.SOURCE_GITHUB -> "GitHub（含加速镜像）"
-                                    else -> "自动识别（优先 Gitee）"
-                                },
-                                entry = DropdownEntry(
-                                    items = listOf(
-                                        DropdownItem(
-                                            text = "自动识别",
-                                            selected = downloadSource == AppUpdater.SOURCE_AUTO,
-                                            onClick = {
-                                                downloadSource = AppUpdater.SOURCE_AUTO
-                                                AppUpdater.setDownloadSource(
-                                                    context, AppUpdater.SOURCE_AUTO,
-                                                )
-                                            },
-                                        ),
-                                        DropdownItem(
-                                            text = "Gitee",
-                                            selected = downloadSource == AppUpdater.SOURCE_GITEE,
-                                            onClick = {
-                                                downloadSource = AppUpdater.SOURCE_GITEE
-                                                AppUpdater.setDownloadSource(
-                                                    context, AppUpdater.SOURCE_GITEE,
-                                                )
-                                            },
-                                        ),
-                                        DropdownItem(
-                                            text = "GitHub",
-                                            selected = downloadSource == AppUpdater.SOURCE_GITHUB,
-                                            onClick = {
-                                                downloadSource = AppUpdater.SOURCE_GITHUB
-                                                AppUpdater.setDownloadSource(
-                                                    context, AppUpdater.SOURCE_GITHUB,
-                                                )
-                                            },
-                                        ),
-                                    ),
-                                ),
+                                summary = "GitHub 直连，失败时自动切换加速镜像",
                             )
                             BasicComponent(
                                 title = "清理安装包",

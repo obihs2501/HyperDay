@@ -1,8 +1,6 @@
 package com.chayewuu.hypermatter.ui
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -431,18 +429,6 @@ fun UpdatePage(onBack: () -> Unit, onOpenSettings: () -> Unit) {
                                     DropdownItem(
                                         text = "软件更新设置",
                                         onClick = onOpenSettings,
-                                    ),
-                                    DropdownItem(
-                                        text = "进入酷安讨论",
-                                        onClick = {
-                                            runCatching {
-                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("coolmarket://u/40700674")))
-                                            }.onFailure {
-                                                runCatching {
-                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.coolapk.com/u/40700674")))
-                                                }
-                                            }
-                                        },
                                     ),
                                 ),
                             ),
